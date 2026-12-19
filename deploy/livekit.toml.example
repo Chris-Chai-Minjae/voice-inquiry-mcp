@@ -1,0 +1,24 @@
+# Example LiveKit Cloud agent deployment config for voice-inquiry-mcp.
+# Replace placeholder values before running `lk agent create` / `lk agent deploy`.
+# Keep `agent_name` explicit so this worker never collides with other agents
+# sharing the same LiveKit Cloud project.
+
+[project]
+subdomain = "your-project"
+
+[agent]
+id = "voice-inquiry-mcp"
+name = "voice-inquiry-mcp"
+entrypoint = "src/voice_inquiry_mcp/adapters/livekit_agent.py"
+
+[env]
+LIVEKIT_AGENT_NAME = "voice-inquiry-mcp"
+VOICE_INQUIRY_DRY_RUN = "true"
+VOICE_INQUIRY_MAX_DURATION_SEC = "180"
+VOICE_INQUIRY_MAX_CALLS_PER_HOUR = "10"
+
+# Separate worker definition for the judge-facing mock store IVR:
+# [sandbox_agent]
+# id = "voice-inquiry-sandbox-ivr"
+# name = "voice-inquiry-sandbox-ivr"
+# entrypoint = "src/voice_inquiry_mcp/adapters/sandbox_ivr_agent.py"
