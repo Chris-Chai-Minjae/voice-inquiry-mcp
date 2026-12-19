@@ -419,6 +419,14 @@ def _require_livekit_agents() -> Any:
 
 async def entrypoint(ctx: Any) -> None:
     """LiveKit Cloud entrypoint for `agent_name='voice-inquiry-sandbox-ivr'`."""
+    from voice_inquiry_mcp.judge_line import judge_live_mode_enabled
+
+    if judge_live_mode_enabled():
+        from voice_inquiry_mcp.judge_voice import live_entrypoint
+
+        await live_entrypoint(ctx, role="sandbox")
+        return
+
     raw_meta = getattr(ctx.job, "metadata", "") or "{}"
     meta: dict[str, Any]
     try:

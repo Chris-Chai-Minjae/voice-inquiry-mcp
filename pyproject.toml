@@ -26,8 +26,12 @@ twilio-livekit = [
   "livekit-api>=0.7",
 ]
 livekit = [
+  "livekit>=1.0",
+  "livekit-api>=0.7",
   "livekit-agents>=1.0",
   "livekit-plugins-openai>=1.0",
+  "livekit-plugins-elevenlabs>=1.0",
+  "livekit-plugins-silero>=1.0",
 ]
 dev = [
   "pytest>=8.0",
