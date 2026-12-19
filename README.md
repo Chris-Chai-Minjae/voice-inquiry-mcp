@@ -171,6 +171,32 @@ Check live worker readiness without printing any secret values:
 PYTHONPATH=src python3 -c 'import json; from voice_inquiry_mcp.adapters.livekit_agent import check_live_readiness; print(json.dumps(check_live_readiness(), indent=2))'
 ```
 
+## Rebuild the Demo Video
+
+The hackathon video is rebuilt from the recorded demo inputs, which stay outside
+the repository in `~/Movies/voice-inquiry-demo/` (the 3 LiveKit Cloud WAV files
+and `livekit_call_log.json`; large media is never committed).
+
+```bash
+python3 scripts/build_demo_video.py
+python3 scripts/build_demo_video.py --pstn-clip /path/to/pstn-loopback.wav
+python3 scripts/build_demo_video.py --pstn-clip /path/to/pstn-loopback.mp4 --out /path/to/demo-v2.mp4
+```
+
+- Requires Pillow, `ffmpeg` / `ffprobe`, and macOS `say` for the narration.
+- Without `--pstn-clip`, the PSTN slot stays a clearly marked placeholder.
+- With `--pstn-clip <wav|mp4>`, that real recording replaces the PSTN
+  placeholder slot and captions; MP4 clips with a video stream are letterboxed
+  behind the caption safe zone. Clips are trimmed only if needed to stay under
+  2:59.
+- The outputs land next to `--out` (`voice-inquiry-mcp-demo-v2.mp4` by default):
+  6 keyframes named `keyframe_v2_01_title.png`, `keyframe_v2_02_architecture.png`,
+  `keyframe_v2_03_pstn.png`, `keyframe_v2_04_console_live_call.png`,
+  `keyframe_v2_05_receipt_and_safety.png`, `keyframe_v2_06_judge_line.png`.
+- Captions render in a reserved bottom safe zone below the footer and below the
+  console Proof Receipt panel. The judge line stays masked as
+  `<JUDGE_TEST_NUMBER>`.
+
 ## License
 
 MIT License — Chris Chai (`alsddong@gmail.com`).

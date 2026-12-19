@@ -12,7 +12,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from typing import Any
-from urllib.parse import parse_qs, urlparse, urlunparse
+from urllib.parse import parse_qs, unquote_plus, urlparse, urlunparse
 
 from voice_inquiry_mcp.models import CallResult, EtiquetteState, IvrMode
 from voice_inquiry_mcp.personas import list_personas, load_persona
@@ -55,6 +55,42 @@ def verify_twilio_signature(
     ).digest()
     expected = base64.b64encode(digest).decode("ascii")
     return hmac.compare_digest(expected, signature.strip())
+
+
+def _merge_webhook_url(configured_url: str, request_path: str) -> str:
+    """Return the configured public URL with the request query merged in.
+
+    Static query parameters keep their position. Request values replace the
+    static values for the same key at the first static position, and new keys
+    append in request order, so repeated keys keep every value in order.
+    """
+    req_query = urlparse(request_path).query
+    if not req_query:
+        return configured_url
+    parsed = urlparse(configured_url)
+    static_parts = [part for part in parsed.query.split("&") if part]
+    request_groups: dict[str, list[str]] = {}
+    request_order: list[str] = []
+    for part in (part for part in req_query.split("&") if part):
+        key = unquote_plus(part.split("=", 1)[0])
+        if key not in request_groups:
+            request_groups[key] = []
+            request_order.append(key)
+        request_groups[key].append(part)
+    merged: list[str] = []
+    inserted: set[str] = set()
+    for part in static_parts:
+        key = unquote_plus(part.split("=", 1)[0])
+        if key in request_groups:
+            if key not in inserted:
+                merged.extend(request_groups[key])
+                inserted.add(key)
+            continue
+        merged.append(part)
+    for key in request_order:
+        if key not in inserted:
+            merged.extend(request_groups[key])
+    return urlunparse(parsed._replace(query="&".join(merged)))
 
 
 def escape_html(value: str) -> str:
@@ -324,12 +360,7 @@ def create_console_server(
                     return
                 sig = self.headers.get("X-Twilio-Signature", "")
                 if configured_webhook_url:
-                    req_query = urlparse(self.path).query
-                    if req_query:
-                        parsed_pub = urlparse(configured_webhook_url)
-                        full_url = urlunparse(parsed_pub._replace(query=req_query))
-                    else:
-                        full_url = configured_webhook_url
+                    full_url = _merge_webhook_url(configured_webhook_url, self.path)
                 else:
                     req_host = self.headers.get("Host", f"{host}:{port}")
                     scheme = self.headers.get("X-Forwarded-Proto", "http")
