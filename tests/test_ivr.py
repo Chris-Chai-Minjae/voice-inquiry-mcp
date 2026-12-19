@@ -40,3 +40,13 @@ def test_retry_cap_max_two():
     third = nav.next_step("Invalid input. Please try again.")
     assert third.digit is None
     assert third.escalated is True
+
+
+def test_press_to_phrasing_matches_product_staff_over_operator_fallback():
+    nav = IvrNavigator(mode=IvrMode.AUTO)
+    d = nav.next_step(
+        "Press 2 to speak with product staff, or 0 for operator.",
+        timestamp_ms=3000,
+    )
+    assert d.digit == "2"
+    assert "product staff" in d.reason.lower()
