@@ -170,3 +170,51 @@ def test_fullwidth_punctuation_splits_clauses():
     nav3 = IvrNavigator(mode=IvrMode.AUTO)
     d3 = nav3.next_step("在庫確認は1番。担当者は2番")
     assert d3.digit == "1"
+
+
+def test_r2_korean_pressing_verb_label_first_inventory_first():
+    nav = IvrNavigator(mode=IvrMode.AUTO)
+    d = nav.next_step("재고 문의는 1번 영업시간 안내는 2번을 눌러주세요")
+    assert d.digit == "1"
+    assert "재고" in d.reason
+
+
+def test_r2_korean_pressing_verb_label_first_inventory_second():
+    nav = IvrNavigator(mode=IvrMode.AUTO)
+    d = nav.next_step("영업시간 안내는 2번 재고 확인은 1번을 눌러주세요")
+    assert d.digit == "1"
+    assert "재고 확인" in d.reason
+
+
+def test_r2_japanese_pressing_verb_label_first_inventory_first():
+    nav = IvrNavigator(mode=IvrMode.AUTO)
+    d = nav.next_step("在庫確認は1番 営業時間は2番を押してください")
+    assert d.digit == "1"
+    assert "在庫確認" in d.reason
+
+
+def test_r2_japanese_pressing_verb_label_first_inventory_second():
+    nav = IvrNavigator(mode=IvrMode.AUTO)
+    d = nav.next_step("営業時間は2番 在庫確認は1番を押してください")
+    assert d.digit == "1"
+    assert "在庫確認" in d.reason
+
+
+def test_r2_english_and_inside_single_option():
+    nav = IvrNavigator(mode=IvrMode.AUTO)
+    d = nav.next_step("Press 1 for sales and inventory, press 2 for hours")
+    assert d.digit == "1"
+    assert "inventory" in d.reason.lower()
+
+
+def test_r2_english_and_inside_label_keeps_both_options():
+    from voice_inquiry_mcp.ivr import _extract_options
+
+    prompt = "For hours and returns press 2, for inventory press 1"
+    options = _extract_options(prompt)
+    assert ("2", "hours and returns") in options
+    assert ("1", "inventory") in options
+    nav = IvrNavigator(mode=IvrMode.AUTO)
+    d = nav.next_step(prompt)
+    assert d.digit == "1"
+    assert "inventory" in d.reason.lower()

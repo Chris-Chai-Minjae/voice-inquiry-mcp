@@ -56,6 +56,20 @@ _CLOSING_SUFFIXES = (
     "です",
     "ます",
 )
+_PRESSING_SUFFIXES = (
+    "눌러주세요",
+    "눌러 주세요",
+    "누르세요",
+    "누르십시오",
+    "눌러라",
+    "눌러",
+    "누르",
+    "押してください",
+    "押して",
+    "押します",
+    "押す",
+    "押せ",
+)
 _CLAUSE_CONJUNCTIONS = ("또는", "혹은", "または", "もしくは", "あるいは")
 _EN_PREFIX_RE = re.compile(
     r"(?:press\s+)?(?<![0-9*#A-Za-z])([0-9*#])(?![0-9*#])\s+(?:for|to)\s+",
@@ -83,6 +97,7 @@ def _clean_label(label: str, *, strip_particles: bool = False) -> str:
         cleaned,
         flags=re.IGNORECASE,
     )
+    cleaned = re.sub(r"\s+(?:and|or)$", "", cleaned, flags=re.IGNORECASE)
     return cleaned.strip().lower()
 
 
@@ -107,7 +122,7 @@ def _split_clauses(text: str) -> list[str]:
             i += 1
             continue
         matched = False
-        for word in (" or ", " and "):
+        for word in (" or ",):
             if lower.startswith(word, i):
                 if current:
                     clause = "".join(current).strip()
@@ -194,10 +209,25 @@ def _strip_closing_suffix(text: str) -> str:
     changed = True
     while changed:
         changed = False
+        for verb in _PRESSING_SUFFIXES:
+            if result.endswith(verb):
+                prefix = result[:-len(verb)].rstrip(_TRIM_CHARS)
+                prefix = re.sub(r"(?:을|를|を)\s*$", "", prefix).rstrip(_TRIM_CHARS)
+                result = prefix
+                changed = True
+                break
+        if changed:
+            continue
         for closing in _CLOSING_SUFFIXES:
             if result.endswith(closing):
                 result = result[:-len(closing)].rstrip(_TRIM_CHARS)
                 changed = True
+                break
+        if changed:
+            continue
+        if result in {"을", "를", "を"}:
+            result = ""
+            changed = True
     return result.strip(_TRIM_CHARS)
 
 
