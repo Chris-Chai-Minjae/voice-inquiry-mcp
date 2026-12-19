@@ -1,2 +1,112 @@
 # voice-inquiry-mcp
-Open-source multilingual phone inquiry MCP server (Twilio Elastic SIP + LiveKit) with IVR DTMF navigation, code-level etiquette gates, and evidence-backed JSON
+
+Open-source multilingual phone inquiry MCP server (Twilio Elastic SIP + LiveKit)
+with IVR DTMF navigation, code-level etiquette gates, pre-dial safety guards,
+and anti-hallucination evidence JSON.
+
+> **Twilio Voice AI Hackathon — Track 1**
+> Runs fully offline out of the box with zero paid credentials via the built-in
+> mock store IVR sandbox simulator.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    Client["MCP Client (stdio / Streamable HTTP /mcp)"] --> Server["VoiceInquiryMcpServer"]
+    Server --> Guard["PreDialGuard (Country Safety Packs)"]
+    Guard --> IVR["IvrNavigator (auto / guided / preset)"]
+    IVR --> Hold["HoldDetector (Hold Music & Auto-Resume)"]
+    Hold --> Whisper["WhisperManager (Private Operator Injection)"]
+    Whisper --> Gate["EtiquetteGate (3-State Farewell Lock)"]
+    Gate --> Extractor["Evidence Extractor + SMS Proof Receipt"]
+    Server --> Fallback["check_inventory_fallback (Multi-Store Race)"]
+    Server -. optional .-> Twilio["Twilio Elastic SIP + LiveKit Adapter"]
+    Server -. offline demo .-> Sandbox["Sandbox Mock Store IVR Simulator"]
+```
+
+## 3 Killer Features
+
+1. **Hold-Music Detector & Auto-Resume (`hold_detector.py`)**
+   Detects hold music and repeated waiting prompts in `en-US`, `ko-KR`, and
+   `ja-JP` (`"Please hold"`, `"잠시만 기다려"`, `"そのままお待ち"`), suppresses
+   agent inquiry speech while waiting, and resumes immediately on human pickup.
+2. **Live Whisper (`whisper.py`)**
+   `whisper_to_call(call_id, instruction)` queues private operator instructions
+   for the *next* agent turn (`queued` -> `injected` -> `consumed`) without
+   speaking the raw instruction verbatim to the callee.
+3. **Auto-Fallback Multi-Store Comparison (`fallback.py`)**
+   `check_inventory_fallback(targets[], item, caller_lang, dry_run)` calls
+   candidate stores sequentially, skips automatically on `denied`, `SIP 480`,
+   timeout, or no-answer, never treats `uncertain` as `confirmed`, and returns
+   structured comparison JSON plus a concise SMS Proof Receipt.
+
+## Quickstart
+
+Requires Python 3.11+ and `pydantic` (no Twilio/LiveKit keys needed for local
+demos or tests).
+
+```bash
+python3 -m pip install -e ".[dev]"
+pytest -v
+```
+
+### Run the 3-Second Offline Sandbox Demo
+
+```bash
+PYTHONPATH=src python3 -m voice_inquiry_mcp demo --lang en-US --outcome confirmed
+PYTHONPATH=src python3 -m voice_inquiry_mcp demo --lang ko-KR --outcome uncertain
+PYTHONPATH=src python3 -m voice_inquiry_mcp demo --lang ja-JP --outcome denied
+```
+
+### Start the MCP Server
+
+```bash
+# stdio transport
+PYTHONPATH=src python3 -m voice_inquiry_mcp stdio
+
+# Streamable HTTP transport (/mcp, optional Bearer auth)
+VOICE_INQUIRY_BEARER_TOKEN=dev-token \
+  PYTHONPATH=src python3 -m voice_inquiry_mcp http --host 127.0.0.1 --port 8080
+```
+
+## Exposed MCP Tools
+
+| Tool | Purpose |
+| --- | --- |
+| `call_and_inquire` | Run a safety-gated phone inquiry (sandbox dry-run by default) |
+| `send_dtmf` | Send a manual DTMF digit and append to `ivr_path[]` |
+| `whisper_to_call` | Queue a private operator instruction for the next turn |
+| `check_inventory_fallback` | Sequentially compare multiple stores with auto-fallback |
+| `get_call_result` | Return structured `CallResult` JSON |
+| `get_transcript` | Return timestamped transcript turns |
+| `list_policies` | List etiquette language packs and country safety packs |
+| `cancel_call` | Request call cancellation |
+
+## Safety & Etiquette Guarantees
+
+| Guardrail | Behavior |
+| --- | --- |
+| Emergency numbers | Hard-blocked (`911`, `112`, `119`, `110`, `1339`, `999`, `000`) |
+| Toll / premium / toll-free | Hard-blocked prefixes (`060`, `0120`, `1-900`, short codes) |
+| Dry-run default | `dry_run=True` by default; real PSTN calls require `allowlist` |
+| Hard duration & rate cap | `max_duration_sec=180`, `max_calls_per_hour=10`, no auto-redial |
+| SIP diagnostics | `SIP 480` on `0120` from US origination yields actionable fallback hint |
+| 3-state `EtiquetteGate` | Blocks `end_call`/SIP `BYE` until `last_agent_turn` farewell completes playback (+ `1.0s` wait); `remote_hangup=True` bypasses gracefully |
+| Language packs | Verified: `en-US`, `ko-KR`, `ja-JP`; others fall back to `default` (`experimental`) |
+| Anti-hallucination extractor | Ambiguous replies resolve to `uncertain` (never `confirmed`) |
+
+## Twilio Elastic SIP + LiveKit Integration
+
+Copy `.env.example` to `.env` and configure:
+
+- `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`
+- `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`
+- `VOICE_INQUIRY_DRY_RUN=true` (leave `true` until allowlist is configured)
+
+See `src/voice_inquiry_mcp/adapters/twilio_livekit.py` for the env-driven
+adapter scaffold and [docs/adapters/android.md](docs/adapters/android.md) for
+the optional local SIM bridge concept.
+
+## License
+
+MIT License — Chris Chai (`alsddong@gmail.com`).
