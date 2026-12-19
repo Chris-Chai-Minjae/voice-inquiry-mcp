@@ -123,3 +123,27 @@ def test_persona_switching_wired_in_sandbox_and_mcp():
     assert out["persona"] == "business"
     policies = server.call_tool("list_policies", {})
     assert any(p["id"] == "business" for p in policies["persona_packs"])
+
+
+def test_business_persona_confidentiality_redaction_in_sandbox():
+    business = load_persona("business")
+    sanitized, matched = business.redact_blocked_phrases(
+        "Our INTERNAL BUDGET is flexible and this is under NDA."
+    )
+    assert "internal budget" in [m.lower() for m in matched]
+    assert "nda" in [m.lower() for m in matched]
+    assert "internal budget" not in sanitized.lower()
+    assert "nda" not in sanitized.lower()
+    assert "[REDACTED]" in sanitized
+
+    result = run_sandbox_call(
+        target_number="+1-555-0100",
+        item="server rack (internal budget approved)",
+        persona="business",
+        dry_run=True,
+    )
+    assert result.persona == "business"
+    agent_turns = [t.text for t in result.transcript if t.speaker == "agent"]
+    assert all("internal budget" not in text.lower() for text in agent_turns)
+    assert any("[REDACTED]" in text for text in agent_turns)
+    assert any("[CONFIDENTIALITY]" in t.text for t in result.transcript if t.speaker == "system")

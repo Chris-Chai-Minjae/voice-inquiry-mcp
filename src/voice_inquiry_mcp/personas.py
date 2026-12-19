@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
@@ -51,6 +52,27 @@ class PersonaProfile:
         """Return any blocked confidentiality phrases found in an outbound utterance."""
         lower = (text or "").lower()
         return [phrase for phrase in self.blocked_phrases if phrase.lower() in lower]
+
+    def redact_blocked_phrases(
+        self,
+        text: str,
+        *,
+        replacement: str = "[REDACTED]",
+    ) -> tuple[str, list[str]]:
+        """Redact any blocked confidentiality phrases from an outbound utterance.
+
+        Returns `(sanitized_text, matched_phrases)`.
+        """
+        sanitized = text or ""
+        matched: list[str] = []
+        for phrase in self.blocked_phrases:
+            if not phrase:
+                continue
+            pattern = re.compile(re.escape(phrase), re.IGNORECASE)
+            if pattern.search(sanitized):
+                matched.append(phrase)
+                sanitized = pattern.sub(replacement, sanitized)
+        return sanitized, matched
 
 
 def _from_dict(data: dict[str, Any], *, fallback_id: str = "custom") -> PersonaProfile:

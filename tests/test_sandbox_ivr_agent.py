@@ -119,3 +119,35 @@ async def test_sandbox_ivr_bridge_dtmf_and_data_packets(lang: str, outcome: str)
     assert ans["ok"] is True
     assert ans["stage"] == SandboxIvrStage.ANSWERED.value
     assert len(published) >= 5
+
+
+@pytest.mark.asyncio
+async def test_sandbox_ivr_entrypoint_handles_malformed_metadata():
+    from voice_inquiry_mcp.adapters import sandbox_ivr_agent
+
+    published: list[dict] = []
+
+    class FakeParticipant:
+        async def publish_data(self, raw: bytes, reliable: bool = True) -> None:
+            import json
+            published.append(json.loads(raw.decode("utf-8")))
+
+    class FakeJob:
+        metadata = "{malformed-json"
+
+    class FakeRoom:
+        local_participant = FakeParticipant()
+
+        def on(self, _event: str, _fn) -> None:
+            return None
+
+    class FakeCtx:
+        job = FakeJob()
+        room = FakeRoom()
+
+        async def connect(self) -> None:
+            return None
+
+    await sandbox_ivr_agent.entrypoint(FakeCtx())
+    assert len(published) == 1
+    assert published[0]["stage"] == SandboxIvrStage.STAGE_1_MENU.value

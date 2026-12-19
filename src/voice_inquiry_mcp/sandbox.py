@@ -238,8 +238,19 @@ def run_sandbox_call(
     hold.observe(script.human_greeting, is_music=False, timestamp_ms=t_ms)
     t_ms += 400
 
-    # Step 5: Main inquiry utterance.
-    inquiry_text = script.inquiry_template.format(item=item)
+    # Step 5: Main inquiry utterance (with persona confidentiality guard).
+    inquiry_text, blocked_inquiry = persona_profile.redact_blocked_phrases(
+        script.inquiry_template.format(item=item)
+    )
+    if blocked_inquiry:
+        transcript.append(
+            TranscriptTurn(
+                speaker="system",
+                text=f"[CONFIDENTIALITY] redacted {len(blocked_inquiry)} blocked term(s) for persona '{persona_profile.id}'",
+                lang=policy.lang,
+                timestamp_ms=t_ms,
+            )
+        )
     transcript.append(
         TranscriptTurn(speaker="agent", text=inquiry_text, lang=policy.lang, timestamp_ms=t_ms)
     )
@@ -253,6 +264,16 @@ def run_sandbox_call(
         safe_followup = whispers.sanitize_agent_utterance(
             script.whisper_followup, pending_whispers
         )
+        safe_followup, blocked_followup = persona_profile.redact_blocked_phrases(safe_followup)
+        if blocked_followup:
+            transcript.append(
+                TranscriptTurn(
+                    speaker="system",
+                    text=f"[CONFIDENTIALITY] redacted {len(blocked_followup)} blocked term(s) for persona '{persona_profile.id}'",
+                    lang=policy.lang,
+                    timestamp_ms=t_ms,
+                )
+            )
         transcript.append(
             TranscriptTurn(
                 speaker="system",
