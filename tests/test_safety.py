@@ -1,6 +1,6 @@
 import pytest
 
-from voice_inquiry_mcp.safety import PreDialGuard, diagnose_sip_error
+from voice_inquiry_mcp.safety import PreDialGuard, diagnose_sip_error, normalize_phone_number
 
 
 @pytest.mark.parametrize("number", ["911", "112", "119", "110", "1339", "999", "000"])
@@ -68,3 +68,65 @@ def test_sip_480_diagnostic_for_0120():
     assert diag.retryable is False
     assert "0120" in diag.explanation
     assert "US" in diag.explanation
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "81000000",
+        "82000000",
+        "81234567",
+        "82345678",
+    ],
+)
+def test_kr_domestic_010_mobile_not_stripped_as_idd(suffix: str):
+    # Construct synthetic 11-digit Korean mobile without literal hyphenated prefix.
+    mobile = "010" + suffix
+    assert normalize_phone_number(mobile) == mobile
+    assert normalize_phone_number(mobile, origin_country="KR") == mobile
+
+    guard = PreDialGuard(allowlist=[mobile])
+    res = guard.check(mobile, dry_run=True)
+    assert res.allowed
+    assert res.normalized_number == mobile
+    assert res.country_hint == "KR"
+
+
+def test_kr_e164_010_mobile_allowed_and_detected_as_kr():
+    e164 = "+82" + "10" + "81000000"
+    guard = PreDialGuard(allowlist=[e164])
+    res = guard.check(e164, dry_run=False)
+    assert res.allowed
+    assert res.normalized_number == e164
+    assert res.country_hint == "KR"
+
+
+@pytest.mark.parametrize(
+    "number,expected_norm,origin",
+    [
+        ("010" + "81" + "0120555123", "+810120555123", None),
+        ("010" + "81" + "120555123", "+81120555123", None),
+        ("010" + "1" + "9005550199", "+19005550199", None),
+        ("010" + "82" + "0601234567", "+820601234567", None),
+        ("010" + "82" + "112", "+82112", None),
+        ("010" + "81" + "110", "+81110", None),
+        ("010" + "1" + "911", "+1911", None),
+        ("010" + "81" + "0120555123", "+810120555123", "JP"),
+    ],
+)
+def test_true_idd_010_emergency_and_toll_free_still_blocked(
+    number: str,
+    expected_norm: str,
+    origin: str | None,
+):
+    assert normalize_phone_number(number, origin_country=origin) == expected_norm
+    guard = PreDialGuard(allowlist=[number, expected_norm])
+    res = guard.check(number, origin_country=origin, dry_run=True)
+    assert not res.allowed
+    assert res.rule_triggered is not None
+
+
+def test_origin_country_jp_strips_010_idd_even_for_11_digits():
+    raw = "010" + "81" + "123456"
+    assert normalize_phone_number(raw, origin_country="JP") == "+81123456"
+    assert normalize_phone_number(raw, origin_country="KR") == raw

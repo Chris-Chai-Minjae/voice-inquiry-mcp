@@ -27,8 +27,17 @@ def _strip_dtmf_suffix(number: str) -> str:
     return re.split(r"[#*]", raw, maxsplit=1)[0]
 
 
-def normalize_phone_number(number: str) -> str:
-    """Strip formatting characters while preserving a leading `+` and stripping IDD exit codes."""
+def normalize_phone_number(number: str, *, origin_country: str | None = None) -> str:
+    """Strip formatting characters while preserving `+` and distinguishing IDD `010` from KR mobiles.
+
+    Rules for leading `010`:
+    - When `origin_country="KR"`, `010` is always kept as a domestic mobile prefix.
+    - When `origin_country="JP"`, `010` before >2 digits is treated as Japan's IDD exit prefix.
+    - When `origin_country` is unset, an 11-digit `010` + 8-digit number is treated as a Korean
+      domestic mobile and is NOT stripped. True IDD `010` dialing requires either:
+        * known country code (`81`/`82`/`1`) followed by a foreign subscriber of length >= 9, or
+        * a short emergency suffix after `010` + (`81`/`82`/`1`) (total length < 11).
+    """
     raw = _strip_dtmf_suffix(number)
     has_plus = raw.startswith("+")
     digits = re.sub(r"\D", "", raw)
@@ -36,12 +45,33 @@ def normalize_phone_number(number: str) -> str:
         return ""
     if has_plus:
         return f"+{digits}"
-    # Strip common international exit codes (011, 00, 010 before known country codes).
+    # Strip common international exit codes (011, 00).
     for exit_code in ("011", "00"):
         if digits.startswith(exit_code) and len(digits) > len(exit_code) + 2:
             return f"+{digits[len(exit_code):]}"
-    if digits.startswith("010") and len(digits) > 5 and digits[3:5] in ("81", "82"):
-        return f"+{digits[3:]}"
+    if digits.startswith("010"):
+        origin = origin_country.upper() if origin_country else None
+        if origin == "KR":
+            return digits
+        if origin == "JP":
+            if len(digits) > 5:
+                return f"+{digits[3:]}"
+            return digits
+        # Korean domestic 11-digit mobile (010 + 8 digits) — never strip as IDD.
+        if len(digits) == 11:
+            return digits
+        rest = digits[3:]
+        # True IDD 010 + country code (81/82/1) + subscriber >= 9 digits.
+        if rest[:2] in ("81", "82") and len(rest[2:]) >= 9:
+            return f"+{rest}"
+        if rest.startswith("1") and len(rest[1:]) >= 9:
+            return f"+{rest}"
+        # Short emergency dialing via IDD 010 + country code (e.g. 010+82+112, 010+1+911).
+        if len(digits) < 11 and (
+            (rest[:2] in ("81", "82") and len(rest) > 2)
+            or (rest.startswith("1") and len(rest) > 1)
+        ):
+            return f"+{rest}"
     return digits
 
 
@@ -58,6 +88,8 @@ def detect_country(normalized: str, country_hint: str | None = None) -> str:
         return "JP"
     if normalized.startswith("+1"):
         return "US"
+    if re.fullmatch(r"010\d{8}", normalized):
+        return "KR"
     if normalized.startswith("0120") or normalized.startswith("0570"):
         return "JP"
     if normalized.startswith("060"):
@@ -239,10 +271,11 @@ class PreDialGuard:
         number: str,
         *,
         country: str | None = None,
+        origin_country: str | None = None,
         dry_run: bool = True,
         consume_quota: bool = False,
     ) -> SafetyCheckResult:
-        norm = normalize_phone_number(number)
+        norm = normalize_phone_number(number, origin_country=origin_country)
         digits = _digits_only(norm)
         detected = detect_country(norm, country)
         national = _national_digits(norm, detected)
