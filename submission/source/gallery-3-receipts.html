@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Receipts</title>
+<link rel="stylesheet" href="gallery.css">
+<style>
+  .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; align-items: stretch; }
+  .slip-wrap { display: flex; }
+  .slip { display: flex; flex-direction: column; flex: 1; }
+  .slip-foot { margin-top: auto; }
+  .slip-quote { margin-bottom: 20px; }
+  .slip { width: auto; padding: 22px 22px calc(22px + 6px); font-size: 13px; }
+  .slip-rows div { grid-template-columns: 64px 1fr; }
+  .slip-quote { font-size: 17px; min-height: 132px; }
+  .slip-quote[lang="ko"], .slip-quote[lang="ja"] { font-size: 18px; }
+  .foot { margin-top: 32px; }
+  .body { display: flex; flex-direction: column; }
+</style>
+</head>
+<body>
+<div class="frame">
+  <div class="frame-head"><span class="name">voice-inquiry-mcp</span><span>Evidence receipts</span></div>
+  <h1>“Maybe” is reported as uncertain, never as in stock</h1>
+  <p class="sub">Receipts from three calls over LiveKit Cloud. The clerk’s words are kept exactly as spoken.</p>
+  <div class="body">
+    <div class="row">
+      <div class="slip-wrap"><article class="slip">
+        <header class="slip-head"><span class="t">English</span><span class="id">en-US</span></header>
+        <dl class="slip-rows">
+          <div><dt>Menu</dt><dd><span class="key">1</span><span class="arrow">→</span><span class="key">2</span></dd></div>
+          <div><dt>Room</dt><dd>LiveKit Cloud</dd></div>
+        </dl>
+        <blockquote class="slip-quote" lang="en"><span class="who">Clerk</span>“Yes, we have it in stock and ready for pickup today.”</blockquote>
+        <footer class="slip-foot"><span class="status ok">Confirmed</span><span class="conf">90%</span><span class="bye">Goodbye verified</span></footer>
+      </article></div>
+      <div class="slip-wrap"><article class="slip">
+        <header class="slip-head"><span class="t">Korean</span><span class="id">ko-KR</span></header>
+        <dl class="slip-rows">
+          <div><dt>Menu</dt><dd><span class="key">1</span><span class="arrow">→</span><span class="key">2</span></dd></div>
+          <div><dt>Room</dt><dd>LiveKit Cloud</dd></div>
+        </dl>
+        <blockquote class="slip-quote" lang="ko"><span class="who">Clerk</span>“아마 있을 수도 있는데 확인해 보고 다시 전화드리겠습니다.”<span class="gloss" lang="en">There might be some. I’ll check and call you back.</span></blockquote>
+        <footer class="slip-foot"><span class="status warn">Uncertain</span><span class="conf">35%</span><span class="bye">Goodbye verified</span></footer>
+      </article></div>
+      <div class="slip-wrap"><article class="slip">
+        <header class="slip-head"><span class="t">Japanese</span><span class="id">ja-JP</span></header>
+        <dl class="slip-rows">
+          <div><dt>Menu</dt><dd><span class="key">1</span><span class="arrow">→</span><span class="key">2</span></dd></div>
+          <div><dt>Room</dt><dd>LiveKit Cloud</dd></div>
+        </dl>
+        <blockquote class="slip-quote" lang="ja"><span class="who">Clerk</span>“すみません、現在売り切れです。”<span class="gloss" lang="en">Sorry, it is sold out right now.</span></blockquote>
+        <footer class="slip-foot"><span class="status bad">Denied</span><span class="conf">88%</span><span class="bye">Goodbye verified</span></footer>
+      </article></div>
+    </div>
+    <p class="foot">These are room-to-room calls on LiveKit Cloud between the agent and the mock store in sandbox_ivr_agent.py, not yet over the phone network. The English glosses are our translations.</p>
+  </div>
+</div>
+</body>
+</html>

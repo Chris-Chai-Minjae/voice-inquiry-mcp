@@ -1,0 +1,230 @@
+/* voice-inquiry-mcp site styles: tokens, keycap, status, receipt slip, architecture diagram.
+   Shared by site/*.html and submission/source/*.html. Page layout lives in each page. */
+
+:root {
+  color-scheme: light dark;
+
+  --page: #f5f7fa;
+  --card: #ffffff;
+  --raised: #eceff4;
+  --ink: #111827;
+  --ink-2: #4b5565;
+  --ink-3: #626b7f;
+  --line: rgb(17 24 39 / 0.08);
+  --line-2: rgb(17 24 39 / 0.16);
+
+  --accent: #2563eb;
+  --accent-ink: #1d4ed8;
+  --on-accent: #ffffff;
+  --accent-soft: rgb(37 99 235 / 0.08);
+
+  --ok: #047857;
+  --ok-soft: #e7f6ef;
+  --warn: #a14a06;
+  --warn-soft: #fdf3e1;
+  --bad: #b91c1c;
+  --bad-soft: #fcecec;
+
+  --shadow-sm: 0 1px 2px rgb(17 24 39 / 0.05);
+  --shadow-md: 0 8px 24px rgb(17 24 39 / 0.07);
+
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    "Apple SD Gothic Neo", "Hiragino Sans", sans-serif;
+  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    "Apple SD Gothic Neo", "Hiragino Sans", sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Apple SD Gothic Neo", monospace;
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0b0d14;
+    --card: #11141c;
+    --raised: #1a1e28;
+    --ink: #eef0f5;
+    --ink-2: #a3a9b8;
+    --ink-3: #8a91a3;
+    --line: rgb(238 240 245 / 0.09);
+    --line-2: rgb(238 240 245 / 0.18);
+
+    --accent: #6d9bff;
+    --accent-ink: #8fb2ff;
+    --on-accent: #0b0d14;
+    --accent-soft: rgb(109 155 255 / 0.12);
+
+    --ok: #4cc38a;
+    --ok-soft: rgb(76 195 138 / 0.12);
+    --warn: #f0b04a;
+    --warn-soft: rgb(240 176 74 / 0.12);
+    --bad: #f0686c;
+    --bad-soft: rgb(240 104 108 / 0.12);
+
+    --shadow-sm: none;
+    --shadow-md: 0 8px 24px rgb(0 0 0 / 0.35);
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; overflow-x: clip; }
+
+body {
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  word-break: keep-all;
+}
+
+code, pre, .mono { font-family: var(--mono); }
+
+a:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 8px; }
+
+/* Signature: DTMF keycap. Used only for phone-keypad digits. */
+.key {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.9em;
+  height: 1.9em;
+  padding: 0 0.45em;
+  border: 1px solid var(--line-2);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-weight: 500;
+  font-size: 0.95em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  vertical-align: middle;
+}
+
+/* Result status: text color carries meaning, soft fill keeps it quiet. */
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.status.ok { color: var(--ok); background: var(--ok-soft); }
+.status.warn { color: var(--warn); background: var(--warn-soft); }
+.status.bad { color: var(--bad); background: var(--bad-soft); }
+.status.soon { color: var(--ink-2); background: var(--raised); }
+.status.soon::before { background: transparent; border: 1.5px solid currentColor; width: 5px; height: 5px; }
+
+.placeholder {
+  font-family: var(--mono);
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  border-radius: 4px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+/* The moment: a printed call receipt. Mono rows, a torn bottom edge, the clerk's words verbatim. */
+
+.slip-wrap { filter: drop-shadow(0 1px 1px rgb(17 24 39 / 0.06)) drop-shadow(0 12px 24px rgb(17 24 39 / 0.08)); }
+@media (prefers-color-scheme: dark) {
+  .slip-wrap { filter: drop-shadow(0 0 0.5px rgb(238 240 245 / 0.25)) drop-shadow(0 12px 24px rgb(0 0 0 / 0.4)); }
+}
+
+.slip {
+  --tooth: 12px;
+  width: 440px;
+  padding: 28px 28px calc(28px + var(--tooth) / 2);
+  background: var(--card);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 14px;
+  line-height: 1.5;
+  border-radius: 10px 10px 0 0;
+  mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / var(--tooth) 100%;
+}
+
+.slip-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-bottom: 16px;
+  border-bottom: 1px dashed var(--line-2);
+  font-family: var(--sans);
+}
+.slip-head .t { font-size: 15px; font-weight: 600; }
+.slip-head .id { font-family: var(--mono); font-size: 12px; color: var(--ink-3); }
+
+.slip-rows { margin: 16px 0 0; display: grid; gap: 8px; }
+.slip-rows div { display: grid; grid-template-columns: 72px 1fr; gap: 12px; align-items: center; }
+.slip-rows dt { color: var(--ink-3); }
+.slip-rows dd { margin: 0; color: var(--ink); }
+.slip-rows .key { font-size: 13px; }
+.slip-rows .arrow { color: var(--ink-3); margin: 0 4px; }
+
+.slip-quote {
+  margin: 20px 0 0;
+  padding: 16px 0 0;
+  border-top: 1px dashed var(--line-2);
+  font-family: var(--sans);
+  font-size: 17px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.slip-quote .who { display: block; margin-bottom: 6px; font-size: 13px; color: var(--ink-3); }
+.slip-quote .gloss { display: block; margin-top: 6px; font-size: 13px; color: var(--ink-2); }
+
+.slip-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px dashed var(--line-2);
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.slip-foot .conf { font-variant-numeric: tabular-nums; color: var(--ink); }
+.slip-foot .bye { margin-left: auto; font-family: var(--sans); }
+
+/* Architecture diagram: client, six gates, transports. Shared by gallery 1, README image and site. */
+  .client {
+    display: flex; align-items: center; justify-content: space-between;
+    height: 52px; padding: 0 20px;
+    border: 1px solid var(--line-2); border-radius: 12px; background: var(--card);
+  }
+  .client b { font-weight: 600; }
+  .client span { color: var(--ink-3); font-family: var(--mono); font-size: 13px; }
+  .down { height: 28px; display: grid; place-items: center; color: var(--ink-3); }
+  .down svg { display: block; }
+
+  .server { padding: 20px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow-sm); }
+  .server-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 16px; }
+  .server-head b { font-family: var(--mono); font-weight: 500; font-size: 15px; }
+  .server-head span { color: var(--ink-3); font-size: 14px; }
+
+  .gates { display: grid; grid-template-columns: repeat(6, 1fr); gap: 20px; }
+  .gates > .gate { position: relative; padding: 16px 14px; border-radius: 10px; background: var(--raised); min-height: 132px; }
+  .gates > .gate + .gate::before {
+    content: ""; position: absolute; left: -16px; top: 30px; width: 12px; height: 1px; background: var(--ink-3);
+  }
+  .gates > .gate + .gate::after {
+    content: ""; position: absolute; left: -8px; top: 27px; border: 3.5px solid transparent; border-left: 5px solid var(--ink-3);
+  }
+  .gates > .gate h3 { margin: 0; font-family: var(--mono); font-size: 13px; font-weight: 500; letter-spacing: 0; }
+  .gates > .gate p { margin: 8px 0 0; font-size: 14px; line-height: 1.4; color: var(--ink-2); }
+
+  .transports { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+  .tr { padding: 16px 20px; border-radius: 12px; border: 1px solid var(--line-2); }
+  .tr-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .tr b { font-weight: 600; font-size: 15px; }
+  .tr p { margin: 8px 0 0; font-size: 14px; color: var(--ink-2); line-height: 1.4; }
+  .tr.soon { border-style: dashed; }

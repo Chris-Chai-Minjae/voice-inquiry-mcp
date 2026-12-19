@@ -1,0 +1,54 @@
+/* Devpost image frames: 1200 x 800 CSS px (3:2), exported at 2x = 2400 x 1600. */
+@import url("../../site/styles.css");
+
+body { width: 1200px; height: 800px; overflow: hidden; }
+
+.frame {
+  position: relative;
+  width: 1200px;
+  height: 800px;
+  padding: 56px 64px;
+  display: flex;
+  flex-direction: column;
+  background: var(--page);
+}
+
+.frame-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 24px;
+  color: var(--ink-3);
+  font-size: 15px;
+}
+.frame-head .name { color: var(--ink); font-weight: 600; }
+
+.frame h1 {
+  margin: 40px 0 0;
+  max-width: 960px;
+  font-family: var(--display);
+  font-size: 44px;
+  line-height: 1.1;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.frame .sub {
+  margin: 12px 0 0;
+  max-width: 820px;
+  color: var(--ink-2);
+  font-size: 20px;
+  line-height: 1.45;
+}
+.frame .body { flex: 1; min-height: 0; margin-top: 40px; }
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+.foot {
+  color: var(--ink-3);
+  font-size: 14px;
+}

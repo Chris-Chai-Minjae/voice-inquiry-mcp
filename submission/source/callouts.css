@@ -1,0 +1,52 @@
+/* Annotated real screenshot: crop window + numbered pins + matching legend. */
+.shot {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--line-2);
+  background: #f4f6f9;
+  box-shadow: var(--shadow-md);
+}
+.shot img {
+  position: absolute;
+  width: calc(1440px * var(--s));
+  left: calc(var(--x) * -1px * var(--s));
+  top: calc(var(--y) * -1px * var(--s));
+  max-width: none;
+}
+.pin {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 3px var(--page);
+}
+@media (prefers-color-scheme: dark) {
+  .pin { background: #2563eb; color: #fff; box-shadow: 0 0 0 3px #f4f6f9; }
+}
+
+.legend { list-style: none; margin: 0; padding: 0; counter-reset: pin; display: grid; gap: 24px; }
+.legend li { counter-increment: pin; display: grid; grid-template-columns: 28px 1fr; column-gap: 14px; }
+.legend li::before {
+  content: counter(pin);
+  grid-row: span 2;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 14px;
+  font-weight: 600;
+}
+.legend b { font-size: 17px; font-weight: 600; line-height: 28px; }
+.legend span { color: var(--ink-2); font-size: 15px; line-height: 1.45; }

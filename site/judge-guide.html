@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test it in 60 seconds · voice-inquiry-mcp</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="styles.css">
+<style>
+  .page { max-width: 880px; margin: 0 auto; padding: 64px 32px 80px; }
+  .top { display: flex; justify-content: space-between; align-items: center; color: var(--ink-3); font-size: 14px; }
+  .top .name { color: var(--ink); font-weight: 600; text-decoration: none; }
+  h1 { margin: 40px 0 0; font-family: var(--display); font-size: 48px; line-height: 1.08; font-weight: 600; letter-spacing: -0.02em; }
+  .lead { margin: 12px 0 0; font-size: 19px; color: var(--ink-2); max-width: 36rem; }
+  .line { margin-top: 24px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 15px; color: var(--ink-2); }
+
+  h2 { margin: 48px 0 16px; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+  .steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; }
+  .steps > li { padding: 20px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
+  .steps .n { display: block; color: var(--ink-3); font-size: 14px; font-variant-numeric: tabular-nums; }
+  .steps b { display: block; margin-top: 6px; font-size: 17px; font-weight: 600; }
+  .steps p { margin: 8px 0 0; color: var(--ink-2); font-size: 15px; }
+  .num { font-size: 15px; }
+  .menu { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 15px; }
+  .menu li { display: flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; }
+
+  .tries { display: grid; gap: 12px; }
+  .try { display: grid; grid-template-columns: 180px 1fr 1fr; gap: 24px; align-items: baseline; padding: 16px 20px; border-radius: 12px; background: var(--raised); }
+  .try b { font-size: 16px; font-weight: 600; }
+  .try .say { font-size: 15px; }
+  .try .say small, .try .expect small { display: block; font-size: 13px; color: var(--ink-3); margin-bottom: 2px; }
+  .try .expect { font-size: 15px; color: var(--ink-2); }
+
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; }
+  .two ul { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 15px; display: grid; gap: 8px; }
+  .two h2 { margin-top: 48px; }
+
+  .offline { margin-top: 48px; padding: 20px 24px; border-radius: 14px; border: 1px solid var(--line-2); }
+  .offline p { margin: 0; color: var(--ink-2); font-size: 15px; }
+  .offline pre { margin: 12px 0 0; font-size: 13px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; }
+  .foot { margin-top: 32px; font-size: 13px; color: var(--ink-3); display: flex; justify-content: space-between; }
+
+  @media (max-width: 720px) {
+    h1 { font-size: 36px; }
+    .steps, .two { grid-template-columns: 1fr; gap: 12px; }
+    .try { grid-template-columns: 1fr; gap: 8px; }
+  }
+
+  /* One printed US Letter page. */
+  @page { size: Letter; margin: 0.45in 0.55in 0.4in; }
+  @media print {
+    :root { color-scheme: light; }
+    body { background: #fff; font-size: 12px; }
+    .page { max-width: none; padding: 0; }
+    h1 { margin-top: 16px; font-size: 32px; }
+    .lead { font-size: 15px; margin-top: 8px; }
+    .line { margin-top: 14px; font-size: 12.5px; }
+    h2 { margin: 18px 0 8px; font-size: 15px; }
+    .steps { gap: 10px; }
+    .steps > li { padding: 10px 14px; border-color: #d6dae1; }
+    .steps b { font-size: 14px; }
+    .steps p, .menu { font-size: 12.5px; }
+    .try { padding: 9px 14px; grid-template-columns: 130px 1fr 1fr; background: #f1f3f6; }
+    .try b { font-size: 13.5px; }
+    .try .say, .try .expect { font-size: 12.5px; }
+    .try .say small, .try .expect small { font-size: 11px; }
+    .tries { gap: 6px; }
+    .two { gap: 28px; }
+    .two h2 { margin-top: 18px; }
+    .two ul { font-size: 12.5px; gap: 4px; }
+    .offline { margin-top: 16px; padding: 10px 14px; border-color: #d6dae1; }
+    .offline p { font-size: 12.5px; }
+    .offline pre { font-size: 10.5px; margin-top: 6px; }
+    .foot { margin-top: 10px; font-size: 11px; }
+    .key { background: #fff; }
+  }
+</style>
+</head>
+<body>
+<main class="page">
+  <div class="top"><a class="name" href="./">voice-inquiry-mcp</a><span>Judge guide · Twilio Voice AI Hackathon, Track 1</span></div>
+
+  <h1>Test it in 60 seconds</h1>
+  <p class="lead">Dial in and play the store clerk. The AI plays the customer and asks about an item. Answer the way a real clerk would.</p>
+  <div class="line"><span class="status soon">Line opens soon</span><span>Test line: <span class="placeholder num">&lt;JUDGE_TEST_NUMBER&gt;</span>, listed in the Devpost submission</span></div>
+
+  <h2>Start</h2>
+  <ol class="steps">
+    <li><span class="n">1</span><b>Call the test line</b><p><span class="placeholder num">&lt;JUDGE_TEST_NUMBER&gt;</span> from any phone.</p></li>
+    <li><span class="n">2</span><b>Pick a language</b>
+      <ul class="menu"><li><span class="key">1</span>English</li><li><span class="key">2</span>한국어</li><li><span class="key">3</span>日本語</li></ul>
+    </li>
+    <li><span class="n">3</span><b>Answer as the clerk</b><p>The AI asks whether an item is in stock. Say yes, no, or anything in between.</p></li>
+  </ol>
+
+  <h2>What to try</h2>
+  <div class="tries">
+    <div class="try"><b>Hedge</b><span class="say"><small>Say</small>“Maybe next week, I’m not sure.”</span><span class="expect"><small>Expect</small>It reports uncertain and keeps your exact words. It does not report in stock.</span></div>
+    <div class="try"><b>Put it on hold</b><span class="say"><small>Say</small>“Please hold.” Then stay quiet or play music.</span><span class="expect"><small>Expect</small>It stays silent, and speaks again when you come back.</span></div>
+    <div class="try"><b>Say goodbye early</b><span class="say"><small>Say</small>“Thanks, bye.” before it finishes asking.</span><span class="expect"><small>Expect</small>It thanks you and says goodbye before it hangs up.</span></div>
+  </div>
+
+  <div class="two">
+    <section>
+      <h2>What to look for</h2>
+      <ul>
+        <li>At the end it reads its result aloud in one sentence. It should match what you said: confirmed, denied or uncertain.</li>
+        <li>It stays quiet while you have it on hold.</li>
+        <li>Its goodbye plays to the end before the line closes. If you hang up first, the call simply ends.</li>
+      </ul>
+    </section>
+    <section id="limits">
+      <!-- FILL HERE: the judge-line caps. This is the only place they appear.
+           After filling, print this page to PDF (Letter, background graphics on)
+           and replace submission/judge-guide.pdf. -->
+      <h2>Limits</h2>
+      <ul>
+        <li>Each call ends after <span class="placeholder">&lt;PER_CALL_CAP&gt;</span>.</li>
+        <li>The line takes <span class="placeholder">&lt;DAILY_CAP&gt;</span> calls a day in total.</li>
+        <li>English, Korean and Japanese only.</li>
+        <li>Over the cap, or no answer? Run the offline demo below.</li>
+      </ul>
+    </section>
+  </div>
+
+  <div class="offline">
+    <p>No phone handy? The same call runs offline against a mock store, with no keys.</p>
+<pre>git clone https://github.com/Chris-Chai-Minjae/voice-inquiry-mcp.git && cd voice-inquiry-mcp
+python3 -m pip install -e ".[dev]"
+PYTHONPATH=src python3 -m voice_inquiry_mcp console --port 8765   # then open http://127.0.0.1:8765</pre>
+  </div>
+
+  <div class="foot"><span>github.com/Chris-Chai-Minjae/voice-inquiry-mcp</span><span>MIT license</span></div>
+</main>
+</body>
+</html>

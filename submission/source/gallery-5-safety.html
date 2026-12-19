@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Safety</title>
+<link rel="stylesheet" href="gallery.css">
+<style>
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .col { padding: 8px 24px; }
+  .col h2 { margin: 16px 0 4px; font-size: 15px; font-weight: 500; color: var(--ink-3); }
+  .col ul { list-style: none; margin: 0; padding: 0; }
+  .col li { padding: 20px 0; border-top: 1px solid var(--line); }
+  .col li:first-child { border-top: 0; }
+  .col b { display: block; font-size: 17px; font-weight: 600; }
+  .col code { display: block; margin-top: 4px; font-size: 13px; color: var(--ink-2); }
+  .foot { margin-top: 28px; display: flex; gap: 24px; }
+  .foot code { color: var(--ink-2); }
+  .body { display: flex; flex-direction: column; margin-top: 32px; }
+</style>
+</head>
+<body>
+<div class="frame">
+  <div class="frame-head"><span class="name">voice-inquiry-mcp</span><span>Safety by design</span></div>
+  <h1>What it will not do</h1>
+  <p class="sub">Each rule runs in code and has tests. Real calls stay off until you turn them on.</p>
+  <div class="body">
+    <div class="cols">
+      <div class="col card">
+        <h2>Before it dials</h2>
+        <ul>
+          <li><b>Call an emergency number</b><code>911 · 112 · 119 · 110 · 1339 · 999 · 000</code></li>
+          <li><b>Call a toll-free or premium line</b><code>060 · 0120 · 1-900 · short codes</code></li>
+          <li><b>Place a real call by default</b><code>dry_run=True · live calls need an allowlist</code></li>
+          <li><b>Redial on its own</b><code>no auto-redial · max_calls_per_hour=10</code></li>
+        </ul>
+      </div>
+      <div class="col card">
+        <h2>During the call</h2>
+        <ul>
+          <li><b>Stay on past three minutes</b><code>max_duration_sec=180</code></li>
+          <li><b>Hang up in the middle of a goodbye</b><code>EtiquetteGate: playback done + 1.0 s</code></li>
+          <li><b>Read your whisper out loud</b><code>WhisperManager: never spoken word for word</code></li>
+          <li><b>Hear “maybe” as “in stock”</b><code>Extractor: hedges resolve to uncertain</code></li>
+        </ul>
+      </div>
+    </div>
+    <p class="foot"><span>The full test suite runs offline</span><code>python3 -m pytest -q</code></p>
+  </div>
+</div>
+</body>
+</html>

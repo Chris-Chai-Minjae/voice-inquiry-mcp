@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Operator console in four steps · voice-inquiry-mcp</title>
+<link rel="stylesheet" href="../../site/styles.css">
+<link rel="stylesheet" href="callouts.css">
+<style>
+  .page { max-width: 1040px; margin: 0 auto; padding: 64px 32px 80px; }
+  .top { display: flex; justify-content: space-between; color: var(--ink-3); font-size: 14px; }
+  .top .name { color: var(--ink); font-weight: 600; }
+  h1 { margin: 40px 0 0; font-family: var(--display); font-size: 44px; line-height: 1.1; font-weight: 600; letter-spacing: -0.02em; }
+  .lead { margin: 12px 0 0; font-size: 18px; color: var(--ink-2); max-width: 40rem; }
+  pre.run { margin: 24px 0 0; padding: 16px 20px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); font-size: 14px; line-height: 1.6; }
+  pre.run .c { color: var(--ink-3); }
+  .overview { margin-top: 40px; }
+
+  .step { display: grid; grid-template-columns: 340px 1fr; gap: 40px; align-items: start; padding: 48px 0; border-top: 1px solid var(--line); }
+  .step:first-of-type { margin-top: 48px; }
+  .step .n { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 14px; font-weight: 600; }
+  .step h2 { margin: 12px 0 0; font-size: 24px; font-weight: 600; letter-spacing: -0.01em; }
+  .step p { margin: 10px 0 0; color: var(--ink-2); font-size: 15px; }
+  .step ul { margin: 12px 0 0; padding-left: 18px; color: var(--ink-2); font-size: 15px; display: grid; gap: 6px; }
+  .step code { font-size: 13px; color: var(--ink); }
+  .crop { max-width: 100%; }
+  .note { margin-top: 12px; font-size: 13px; color: var(--ink-3); }
+</style>
+</head>
+<body>
+<main class="page">
+  <div class="top"><span class="name">voice-inquiry-mcp</span><span>Operator console quick manual</span></div>
+  <h1>The operator console in four steps</h1>
+  <p class="lead">Watch a call as it happens, steer it with a private note, take over the keypad, and read the receipt. It runs on localhost with no build step. Sandbox calls cost nothing.</p>
+<pre class="run">PYTHONPATH=src python3 -m voice_inquiry_mcp console --port 8765
+<span class="c"># open http://127.0.0.1:8765   ·   add --bearer-token to bind beyond loopback</span></pre>
+
+  <div class="overview shot" style="--s: 0.7338; --x: 40; --y: 56; width: 976px; height: 836px;">
+    <img src="shots/console-confirmed-full.png" alt="Operator console after a confirmed sandbox call, with four numbered areas: start form, live whisper, DTMF keypad, proof receipt.">
+    <span class="pin" style="left: calc((104 - 40) * 0.7338px); top: calc((97 - 56) * 0.7338px);">1</span>
+    <span class="pin" style="left: calc((485 - 40) * 0.7338px); top: calc((547 - 56) * 0.7338px);">2</span>
+    <span class="pin" style="left: calc((1108 - 40) * 0.7338px); top: calc((547 - 56) * 0.7338px);">3</span>
+    <span class="pin" style="left: calc((485 - 40) * 0.7338px); top: calc((834 - 56) * 0.7338px);">4</span>
+  </div>
+
+  <section class="step">
+    <div>
+      <span class="n">1</span>
+      <h2>Start an inquiry</h2>
+      <ul>
+        <li><b>Item to check</b>, the caller and callee languages</li>
+        <li><b>Persona</b>: <code>personal</code> or <code>business</code></li>
+        <li><b>Scenario</b>: <code>confirmed</code>, <code>denied</code>, <code>uncertain</code> or <code>sip_480</code></li>
+        <li>An optional first whisper</li>
+      </ul>
+      <p>Press <b>Run Sandbox Inquiry</b>. Live Call State fills in the menu path and the transcript as the call runs.</p>
+    </div>
+    <div class="shot crop" style="--s: 1.3; --x: 92; --y: 86; width: 492px; height: 504px;">
+      <img src="shots/console-confirmed-full.png" alt="Start Sandbox Inquiry form with item, languages, persona, scenario and optional whisper.">
+    </div>
+  </section>
+
+  <section class="step">
+    <div>
+      <span class="n">2</span>
+      <h2>Send a whisper</h2>
+      <p>Type a private instruction and press <b>Queue</b>. The badge moves from <code>queued</code> to <code>injected</code> to <code>consumed</code>.</p>
+      <p>The agent uses the note in its next turn. The note itself is never read out word for word.</p>
+    </div>
+    <div class="shot crop" style="--s: 0.96; --x: 478; --y: 540; width: 592px; height: 272px;">
+      <img src="shots/console-confirmed-full.png" alt="Live Whisper panel showing the instruction 'Ask if they can hold one for 2 hours.' marked consumed.">
+    </div>
+  </section>
+
+  <section class="step">
+    <div>
+      <span class="n">3</span>
+      <h2>Use the keypad</h2>
+      <p>Press a digit to send a DTMF tone yourself (RFC 4733). It is added to the menu path with the reason “Operator keypad”.</p>
+      <p class="note">Use it when a store menu is one the navigator does not recognize.</p>
+    </div>
+    <div class="shot crop" style="--s: 1.5; --x: 1100; --y: 540; width: 364px; height: 424px;">
+      <img src="shots/console-confirmed-full.png" alt="Manual DTMF keypad with digits 0 to 9, star and pound.">
+    </div>
+  </section>
+
+  <section class="step">
+    <div>
+      <span class="n">4</span>
+      <h2>Read the receipt</h2>
+      <ul>
+        <li>Status: confirmed, denied or uncertain</li>
+        <li><b>Etiquette Verified</b> when the goodbye played in full</li>
+        <li>The clerk’s exact words, plus a copy labeled with the result in English. The offline sandbox labels the quote; it does not translate it</li>
+        <li>Confidence, and <b>Open Receipt JSON</b> for <code>/api/calls/{id}/receipt</code></li>
+      </ul>
+    </div>
+    <div class="shot crop" style="--s: 0.69; --x: 478; --y: 826; width: 596px; height: 256px;">
+      <img src="shots/console-uncertain-full.png" alt="Receipt for a Korean call marked uncertain. The evidence quote is in Korean; the translated-quote field shows the same Korean quote with the label Uncertain / needs follow-up.">
+    </div>
+  </section>
+</main>
+</body>
+</html>
