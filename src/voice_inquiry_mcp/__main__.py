@@ -6,6 +6,7 @@ import argparse
 import os
 import sys
 
+from voice_inquiry_mcp.console import create_console_server
 from voice_inquiry_mcp.sandbox import format_demo_report, run_sandbox_call
 from voice_inquiry_mcp.server import VoiceInquiryMcpServer, create_http_server
 
@@ -37,6 +38,11 @@ def main(argv: list[str] | None = None) -> int:
     http_p.add_argument("--port", type=int, default=int(os.getenv("VOICE_INQUIRY_PORT", "8080")))
     http_p.add_argument("--bearer-token", default=os.getenv("VOICE_INQUIRY_BEARER_TOKEN") or None)
 
+    console_p = sub.add_parser("console", help="Serve the lightweight Live Operator Console UI.")
+    console_p.add_argument("--host", default=os.getenv("VOICE_INQUIRY_CONSOLE_HOST", "127.0.0.1"))
+    console_p.add_argument("--port", type=int, default=int(os.getenv("VOICE_INQUIRY_CONSOLE_PORT", "8765")))
+    console_p.add_argument("--bearer-token", default=os.getenv("VOICE_INQUIRY_BEARER_TOKEN") or None)
+
     args = parser.parse_args(argv)
     cmd = args.command or "demo"
 
@@ -65,6 +71,21 @@ def main(argv: list[str] | None = None) -> int:
             bearer_token=args.bearer_token,
         )
         print(f"Serving voice-inquiry-mcp on http://{args.host}:{args.port}/mcp", file=sys.stderr)
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            httpd.server_close()
+        return 0
+
+    if cmd == "console":
+        httpd = create_console_server(
+            host=args.host,
+            port=args.port,
+            bearer_token=args.bearer_token,
+        )
+        print(f"Serving voice-inquiry-mcp console on http://{args.host}:{args.port}/", file=sys.stderr)
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:

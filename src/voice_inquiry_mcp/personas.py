@@ -1,0 +1,122 @@
+"""Persona profile loader for personal, business, and custom inquiry styles."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from importlib import resources
+from pathlib import Path
+from typing import Any
+
+BUILTIN_PERSONAS = ("personal", "business")
+
+
+@dataclass(frozen=True)
+class PersonaProfile:
+    id: str
+    label: str
+    description: str
+    tone: str
+    disclosure_policy: str
+    confidentiality_rules: tuple[str, ...] = field(default_factory=tuple)
+    max_sentences_per_turn: int = 2
+    greeting_style: str = "friendly"
+    blocked_phrases: tuple[str, ...] = field(default_factory=tuple)
+    system_prompt_template: str = (
+        "You are a polite phone inquiry assistant checking {item} in {lang}."
+    )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "label": self.label,
+            "description": self.description,
+            "tone": self.tone,
+            "disclosure_policy": self.disclosure_policy,
+            "confidentiality_rules": list(self.confidentiality_rules),
+            "max_sentences_per_turn": self.max_sentences_per_turn,
+            "greeting_style": self.greeting_style,
+            "blocked_phrases": list(self.blocked_phrases),
+            "system_prompt_template": self.system_prompt_template,
+        }
+
+    def render_system_prompt(self, *, item: str = "", lang: str = "en-US") -> str:
+        return self.system_prompt_template.format(
+            item=item or "the requested item",
+            lang=lang or "en-US",
+            max_sentences=self.max_sentences_per_turn,
+        )
+
+    def check_disclosure_safety(self, text: str) -> list[str]:
+        """Return any blocked confidentiality phrases found in an outbound utterance."""
+        lower = (text or "").lower()
+        return [phrase for phrase in self.blocked_phrases if phrase.lower() in lower]
+
+
+def _from_dict(data: dict[str, Any], *, fallback_id: str = "custom") -> PersonaProfile:
+    if not isinstance(data, dict):
+        raise ValueError("Persona definition must be a JSON object.")
+    pid = str(data.get("id") or fallback_id).strip()
+    if not pid:
+        raise ValueError("Persona 'id' must not be empty.")
+    label = str(data.get("label") or pid).strip()
+    description = str(data.get("description") or "").strip()
+    tone = str(data.get("tone") or "polite, concise").strip()
+    disclosure_policy = str(data.get("disclosure_policy") or "").strip()
+    rules = tuple(str(r).strip() for r in data.get("confidentiality_rules", []) if str(r).strip())
+    blocked = tuple(str(p).strip() for p in data.get("blocked_phrases", []) if str(p).strip())
+    raw_max = data.get("max_sentences_per_turn", 2)
+    try:
+        max_sentences = max(1, int(raw_max))
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid max_sentences_per_turn: {raw_max!r}") from exc
+    greeting_style = str(data.get("greeting_style") or "friendly").strip()
+    template = str(
+        data.get("system_prompt_template")
+        or "You are a polite phone inquiry assistant checking {item} in {lang}."
+    ).strip()
+    return PersonaProfile(
+        id=pid,
+        label=label,
+        description=description,
+        tone=tone,
+        disclosure_policy=disclosure_policy,
+        confidentiality_rules=rules,
+        max_sentences_per_turn=max_sentences,
+        greeting_style=greeting_style,
+        blocked_phrases=blocked,
+        system_prompt_template=template,
+    )
+
+
+def load_persona(persona: str | Path | dict[str, Any] = "personal") -> PersonaProfile:
+    """Load a built-in persona (`personal`/`business`), custom JSON file, or dict."""
+    if isinstance(persona, dict):
+        return _from_dict(persona, fallback_id="custom")
+
+    if isinstance(persona, Path):
+        raw = json.loads(persona.read_text(encoding="utf-8"))
+        return _from_dict(raw, fallback_id=persona.stem)
+
+    raw_str = str(persona or "personal").strip()
+    lower = raw_str.lower()
+    if lower in BUILTIN_PERSONAS:
+        pack_dir = resources.files("voice_inquiry_mcp.persona_packs")
+        data = json.loads(pack_dir.joinpath(f"{lower}.json").read_text(encoding="utf-8"))
+        return _from_dict(data, fallback_id=lower)
+
+    candidate = Path(raw_str)
+    if candidate.suffix.lower() == ".json" or candidate.exists():
+        if not candidate.is_file():
+            raise FileNotFoundError(f"Custom persona JSON not found: {raw_str}")
+        data = json.loads(candidate.read_text(encoding="utf-8"))
+        return _from_dict(data, fallback_id=candidate.stem)
+
+    raise ValueError(
+        f"Unknown persona '{raw_str}'. Use one of {list(BUILTIN_PERSONAS)} or a path to a JSON file."
+    )
+
+
+def list_personas() -> list[dict[str, Any]]:
+    """List all built-in persona profiles."""
+    return [load_persona(pid).to_dict() for pid in BUILTIN_PERSONAS]

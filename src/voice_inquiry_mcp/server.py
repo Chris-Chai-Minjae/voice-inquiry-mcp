@@ -11,6 +11,7 @@ from typing import Any
 from voice_inquiry_mcp.etiquette import list_etiquette_policies
 from voice_inquiry_mcp.fallback import check_inventory_fallback
 from voice_inquiry_mcp.models import IvrMode, StoreTarget
+from voice_inquiry_mcp.personas import list_personas
 from voice_inquiry_mcp.safety import load_safety_policies
 from voice_inquiry_mcp.sandbox import run_sandbox_call
 from voice_inquiry_mcp.store import CallRegistry
@@ -35,6 +36,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "item": {"type": "string"},
                 "lang": {"type": "string", "default": "en-US"},
                 "caller_lang": {"type": "string", "default": "en-US"},
+                "persona": {"type": "string", "default": "personal"},
                 "target_name": {"type": "string", "default": "Demo Store"},
                 "dry_run": {"type": "boolean", "default": True},
                 "ivr_mode": {"type": "string", "enum": ["auto", "guided", "preset"], "default": "auto"},
@@ -141,6 +143,7 @@ class VoiceInquiryMcpServer:
                 item=str(args["item"]),
                 lang=str(args.get("lang", "en-US")),
                 caller_lang=str(args.get("caller_lang", "en-US")),
+                persona=str(args.get("persona", "personal")),
                 target_name=str(args.get("target_name", "Demo Store")),
                 dry_run=bool(args.get("dry_run", True)),
                 ivr_mode=IvrMode(args.get("ivr_mode", "auto")),
@@ -201,6 +204,7 @@ class VoiceInquiryMcpServer:
             return {
                 "etiquette_packs": list_etiquette_policies(),
                 "safety_policies": load_safety_policies(),
+                "persona_packs": list_personas(),
             }
 
         if name == "cancel_call":

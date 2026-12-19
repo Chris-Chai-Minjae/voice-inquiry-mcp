@@ -11,8 +11,11 @@ LiveKit Cloud worker.
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import json
 import os
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Literal
@@ -254,6 +257,154 @@ class SandboxIvrStateMachine:
         )
 
 
+async def _maybe_await(result: Any) -> Any:
+    if inspect.isawaitable(result):
+        return await result
+    return result
+
+
+class SandboxIvrLiveKitBridge:
+    """Testable LiveKit event bridge for `SandboxIvrStateMachine`.
+
+    Responds to incoming DTMF digits (2-stage ARS) -> hold music prompt ->
+    human pickup greeting -> configurable confirmed/denied/uncertain answer in
+    `en-US`, `ko-KR`, or `ja-JP`.
+    """
+
+    def __init__(
+        self,
+        machine: SandboxIvrStateMachine,
+        room: Any = None,
+        *,
+        hold_delay_sec: float = 2.0,
+        say_fn: Callable[[str], Awaitable[None]] | None = None,
+    ) -> None:
+        self.machine = machine
+        self.room = room
+        self.hold_delay_sec = max(0.0, float(hold_delay_sec))
+        self.say_fn = say_fn
+        self.done_event = asyncio.Event()
+        self.published_turns: list[dict[str, Any]] = []
+        self._tasks: set[asyncio.Task[Any]] = set()
+
+    def _spawn(self, coro: Awaitable[Any]) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def _turn_payload(self, turn: SandboxIvrTurn) -> dict[str, Any]:
+        return {
+            "type": "sandbox_ivr_turn",
+            "stage": turn.stage.value,
+            "speaker": turn.speaker,
+            "text": turn.text,
+            "lang": self.machine.lang,
+            "is_music": turn.is_music,
+            "ended": turn.ended,
+        }
+
+    async def publish_turn(self, turn: SandboxIvrTurn) -> dict[str, Any]:
+        payload = self._turn_payload(turn)
+        self.published_turns.append(payload)
+        lp = getattr(self.room, "local_participant", None) if self.room is not None else None
+        if lp is not None and callable(getattr(lp, "publish_data", None)):
+            await _maybe_await(
+                lp.publish_data(
+                    json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                    reliable=True,
+                )
+            )
+        if self.say_fn is not None and turn.text:
+            await _maybe_await(self.say_fn(turn.text))
+        if turn.ended:
+            self.done_event.set()
+        return payload
+
+    async def start(self) -> SandboxIvrTurn:
+        opening = self.machine.start()
+        await self.publish_turn(opening)
+        return opening
+
+    async def handle_dtmf(self, digit: str, *, auto_advance_hold: bool = False) -> SandboxIvrTurn:
+        turn = self.machine.handle_dtmf(digit)
+        await self.publish_turn(turn)
+        if auto_advance_hold and turn.stage == SandboxIvrStage.HOLD_MUSIC:
+            if self.hold_delay_sec > 0:
+                await asyncio.sleep(self.hold_delay_sec)
+            human_turn = self.machine.advance_hold_to_human()
+            await self.publish_turn(human_turn)
+            return human_turn
+        return turn
+
+    async def advance_hold_to_human(self) -> SandboxIvrTurn:
+        turn = self.machine.advance_hold_to_human()
+        await self.publish_turn(turn)
+        return turn
+
+    async def handle_caller_speech(self, text: str) -> SandboxIvrTurn:
+        turn = self.machine.handle_caller_speech(text)
+        await self.publish_turn(turn)
+        return turn
+
+    async def handle_data_packet(self, raw: bytes | str | dict[str, Any]) -> dict[str, Any]:
+        try:
+            if isinstance(raw, bytes):
+                data = json.loads(raw.decode("utf-8"))
+            elif isinstance(raw, str):
+                data = json.loads(raw)
+            elif isinstance(raw, dict):
+                data = dict(raw)
+            else:
+                return {"ok": False, "error": "Unsupported packet type."}
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            return {"ok": False, "error": f"Invalid JSON: {exc}"}
+
+        if not isinstance(data, dict):
+            return {"ok": False, "error": "Expected JSON object."}
+
+        action = str(data.get("type") or data.get("action") or "").strip().lower()
+        if action in ("dtmf", "send_dtmf", "dtmf_sent"):
+            digit = str(data.get("digit", "")).strip()
+            auto_hold = bool(data.get("auto_advance_hold", False))
+            turn = await self.handle_dtmf(digit, auto_advance_hold=auto_hold)
+            return {"ok": True, **self._turn_payload(turn)}
+        if action == "advance_hold":
+            turn = await self.advance_hold_to_human()
+            return {"ok": True, **self._turn_payload(turn)}
+        if action in ("caller_speech", "speech"):
+            text = str(data.get("text", "")).strip()
+            turn = await self.handle_caller_speech(text)
+            return {"ok": True, **self._turn_payload(turn)}
+        return {"ok": False, "error": f"Unknown sandbox IVR action: {action!r}"}
+
+    def attach_room_listeners(self) -> None:
+        if self.room is None:
+            return
+        on = getattr(self.room, "on", None)
+        if not callable(on):
+            return
+
+        def _on_dtmf_received(dtmf: Any, *args: Any, **kwargs: Any) -> None:
+            digit = str(getattr(dtmf, "digit", dtmf) or "").strip()
+            if digit:
+                self._spawn(self.handle_dtmf(digit, auto_advance_hold=True))
+
+        def _on_data_received(packet: Any, *args: Any, **kwargs: Any) -> None:
+            raw = getattr(packet, "data", packet)
+            self._spawn(self.handle_data_packet(raw))
+
+        def _on_disconnected(*args: Any, **kwargs: Any) -> None:
+            self.done_event.set()
+
+        on("dtmf_received", _on_dtmf_received)
+        on("data_received", _on_data_received)
+        on("disconnected", _on_disconnected)
+
+
 def _require_livekit_agents() -> Any:
     try:
         from livekit import agents  # type: ignore[import-not-found]
@@ -273,21 +424,20 @@ async def entrypoint(ctx: Any) -> None:
     outcome = str(meta.get("outcome", os.getenv("SANDBOX_IVR_OUTCOME", "confirmed"))).strip()
     if outcome not in ("confirmed", "denied", "uncertain"):
         outcome = "confirmed"
+    try:
+        hold_delay_sec = float(meta.get("hold_delay_sec", os.getenv("SANDBOX_IVR_HOLD_DELAY_SEC", "2.0")))
+    except (TypeError, ValueError):
+        hold_delay_sec = 2.0
 
     machine = SandboxIvrStateMachine(lang=lang, outcome=outcome)  # type: ignore[arg-type]
-    await ctx.connect()
-    opening = machine.start()
-    await ctx.room.local_participant.publish_data(
-        json.dumps(
-            {
-                "stage": opening.stage.value,
-                "speaker": opening.speaker,
-                "text": opening.text,
-                "is_music": opening.is_music,
-            }
-        ).encode("utf-8"),
-        reliable=True,
+    bridge = SandboxIvrLiveKitBridge(
+        machine=machine,
+        room=ctx.room,
+        hold_delay_sec=hold_delay_sec,
     )
+    bridge.attach_room_listeners()
+    await ctx.connect()
+    await bridge.start()
 
 
 def build_sandbox_worker_options() -> Any:

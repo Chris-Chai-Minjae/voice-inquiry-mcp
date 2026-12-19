@@ -12,9 +12,11 @@ installed; those packages are imported lazily only when starting the worker.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import os
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -24,6 +26,7 @@ from voice_inquiry_mcp.hold_detector import HoldDetector, HoldTransition
 from voice_inquiry_mcp.ivr import IvrDecision, IvrNavigator
 from voice_inquiry_mcp.models import (
     CallResult,
+    EtiquetteState,
     IvrMode,
     SafetyCheckResult,
     TranscriptTurn,
@@ -35,6 +38,29 @@ from voice_inquiry_mcp.whisper import WhisperManager
 DEFAULT_AGENT_NAME = "voice-inquiry-mcp"
 ROOM_PREFIX = "inquiry-session-"
 _SAFE_SESSION_RE = re.compile(r"[^a-zA-Z0-9_-]+")
+_DTMF_CODES: dict[str, int] = {
+    **{str(i): i for i in range(10)},
+    "*": 10,
+    "#": 11,
+}
+_IVR_PROMPT_RE = re.compile(
+    r"(?:\bpress\s+[0-9*#]\b|\bfor\s+\w+[,\s]+press\b|눌러주세요|번호를\s*누르|押してください|番を押)",
+    re.IGNORECASE,
+)
+
+
+def dtmf_code_for_digit(digit: str) -> int:
+    """Convert a DTMF character in `[0-9*#]` to its RFC 4733 event code."""
+    clean = str(digit).strip()
+    if clean not in _DTMF_CODES:
+        raise ValueError(
+            f"Invalid DTMF digit '{digit}': must be a single character in [0-9*#]."
+        )
+    return _DTMF_CODES[clean]
+
+
+def _looks_like_ivr_prompt(text: str) -> bool:
+    return bool(_IVR_PROMPT_RE.search(text or ""))
 
 
 def room_name_for_session(session_id: str) -> str:
@@ -308,6 +334,310 @@ class InquirySessionRuntime:
         )
 
 
+async def _maybe_await(result: Any) -> Any:
+    if inspect.isawaitable(result):
+        return await result
+    return result
+
+
+class LiveKitMediaBridge:
+    """Testable LiveKit media/DTMF/RPC bridge wrapping `InquirySessionRuntime`.
+
+    Binds LiveKit room events (`data_received`, `participant_disconnected`,
+    `disconnected`), RFC 4733 `publish_dtmf`, speech/transcript callbacks,
+    playback-completion gating, and hard 180s duration shutdown without
+    requiring `livekit-agents` to be installed for unit tests.
+    """
+
+    def __init__(
+        self,
+        runtime: InquirySessionRuntime,
+        room: Any = None,
+        *,
+        speak_fn: Callable[[str], Awaitable[None]] | None = None,
+        delete_room_fn: Callable[[], Awaitable[None]] | None = None,
+        disconnect_fn: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
+        self.runtime = runtime
+        self.room = room
+        self.speak_fn = speak_fn
+        self.delete_room_fn = delete_room_fn
+        self.disconnect_fn = disconnect_fn
+        self.done_event = asyncio.Event()
+        self.cancelled = False
+        self.disconnected = False
+        self.disconnect_reason: str | None = None
+        self.published_dtmf: list[tuple[int, str]] = []
+        self.published_events: list[dict[str, Any]] = []
+        self._background_tasks: set[asyncio.Task[Any]] = set()
+
+    def _spawn(self, coro: Awaitable[Any]) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(coro)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
+    async def publish_event(self, payload: dict[str, Any]) -> None:
+        """Publish a reliable JSON event over LiveKit data channel when available."""
+        self.published_events.append(payload)
+        lp = getattr(self.room, "local_participant", None) if self.room is not None else None
+        if lp is not None and callable(getattr(lp, "publish_data", None)):
+            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            await _maybe_await(lp.publish_data(raw, reliable=True))
+
+    async def publish_dtmf(self, digit: str, *, reason: str = "IVR navigation") -> int:
+        """Send an RFC 4733 DTMF tone via `local_participant.publish_dtmf`."""
+        clean_digit = str(digit).strip()
+        code = dtmf_code_for_digit(clean_digit)
+        self.published_dtmf.append((code, clean_digit))
+        lp = getattr(self.room, "local_participant", None) if self.room is not None else None
+        if lp is not None and callable(getattr(lp, "publish_dtmf", None)):
+            await _maybe_await(lp.publish_dtmf(code=code, digit=clean_digit))
+        await self.publish_event(
+            {
+                "type": "dtmf_sent",
+                "call_id": self.runtime.call_id,
+                "digit": clean_digit,
+                "code": code,
+                "reason": reason,
+            }
+        )
+        return code
+
+    async def handle_data_packet(self, raw: bytes | str | dict[str, Any]) -> dict[str, Any]:
+        """Handle live control packets (`whisper_to_call`, `send_dtmf`, `cancel_call`)."""
+        try:
+            if isinstance(raw, bytes):
+                data = json.loads(raw.decode("utf-8"))
+            elif isinstance(raw, str):
+                data = json.loads(raw)
+            elif isinstance(raw, dict):
+                data = dict(raw)
+            else:
+                return {"ok": False, "error": "Unsupported data packet type."}
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            return {"ok": False, "error": f"Invalid JSON control packet: {exc}"}
+
+        if not isinstance(data, dict):
+            return {"ok": False, "error": "Control packet must be a JSON object."}
+
+        action = str(data.get("type") or data.get("action") or "").strip().lower()
+        timestamp_ms = int(data.get("timestamp_ms", 0) or 0)
+
+        if action in ("whisper_to_call", "whisper"):
+            instruction = str(data.get("instruction", "")).strip()
+            if not instruction:
+                return {"ok": False, "error": "Missing whisper instruction."}
+            item = self.runtime.queue_whisper(instruction, timestamp_ms=timestamp_ms)
+            ack = {
+                "type": "whisper_ack",
+                "ok": True,
+                "call_id": self.runtime.call_id,
+                "whisper_id": item.id,
+                "status": item.status.value,
+            }
+            await self.publish_event(ack)
+            return ack
+
+        if action == "send_dtmf":
+            digit = str(data.get("digit", "")).strip()
+            reason = str(data.get("reason", "Manual send_dtmf")).strip() or "Manual send_dtmf"
+            try:
+                code = dtmf_code_for_digit(digit)
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+            step = self.runtime.ivr.record_manual_digit(
+                digit, reason=reason, timestamp_ms=timestamp_ms
+            )
+            await self.publish_dtmf(digit, reason=reason)
+            return {
+                "type": "dtmf_ack",
+                "ok": True,
+                "call_id": self.runtime.call_id,
+                "digit": step.digit_sent,
+                "code": code,
+            }
+
+        if action in ("cancel_call", "cancel"):
+            self.cancelled = True
+            decision = await self.gated_disconnect(
+                reason="cancelled_by_operator",
+                force_after_grace=True,
+            )
+            return {
+                "type": "cancel_ack",
+                "ok": True,
+                "call_id": self.runtime.call_id,
+                "cancelled": True,
+                "disconnected": self.disconnected,
+                "etiquette_state": decision.state.value,
+            }
+
+        return {"ok": False, "error": f"Unknown control action: {action!r}"}
+
+    async def handle_user_speech(
+        self,
+        text: str,
+        *,
+        is_music: bool = False,
+        speaker: str | None = None,
+        timestamp_ms: int = 0,
+    ) -> tuple[HoldTransition, IvrDecision | None]:
+        """Route `user_speech_committed` / ASR text to HoldDetector and IvrNavigator."""
+        effective_speaker = speaker
+        if effective_speaker is None:
+            effective_speaker = "ivr" if (is_music or _looks_like_ivr_prompt(text)) else "callee"
+        hold_tx, ivr_decision = self.runtime.handle_incoming_audio_text(
+            text,
+            is_music=is_music,
+            speaker=effective_speaker,
+            timestamp_ms=timestamp_ms,
+        )
+        if ivr_decision is not None and ivr_decision.digit:
+            await self.publish_dtmf(ivr_decision.digit, reason=ivr_decision.reason)
+        if text.strip():
+            await self.publish_event(
+                {
+                    "type": "transcript_turn",
+                    "call_id": self.runtime.call_id,
+                    "speaker": "ivr" if effective_speaker == "ivr" else "callee",
+                    "text": text.strip(),
+                    "timestamp_ms": timestamp_ms,
+                    "hold_state": hold_tx.state.value,
+                }
+            )
+        return hold_tx, ivr_decision
+
+    async def handle_agent_speech_completed(self) -> EtiquetteState:
+        """Mark latest agent speech playback completed on `EtiquetteGate`."""
+        state = self.runtime.etiquette.mark_playback_completed()
+        for turn in reversed(self.runtime.transcript):
+            if turn.speaker == "agent":
+                turn.playback_completed = True
+                break
+        await self.publish_event(
+            {
+                "type": "agent_speech_completed",
+                "call_id": self.runtime.call_id,
+                "etiquette_state": state.value,
+                "etiquette_verified": self.runtime.etiquette.verified,
+            }
+        )
+        return state
+
+    async def handle_remote_hangup(self) -> HangupDecision:
+        """Bypass farewell wait when the remote party disconnects first."""
+        self.runtime.etiquette.mark_remote_hangup()
+        return await self.gated_disconnect(reason="remote_hangup", remote_hangup=True)
+
+    async def _perform_disconnect(self) -> None:
+        if self.delete_room_fn is not None:
+            await _maybe_await(self.delete_room_fn())
+        elif self.room is not None and callable(getattr(self.room, "delete_room", None)):
+            await _maybe_await(self.room.delete_room())
+        elif self.disconnect_fn is not None:
+            await _maybe_await(self.disconnect_fn())
+        elif self.room is not None and callable(getattr(self.room, "disconnect", None)):
+            await _maybe_await(self.room.disconnect())
+        self.disconnected = True
+        self.done_event.set()
+
+    async def gated_disconnect(
+        self,
+        *,
+        reason: str = "completed",
+        farewell_text: str | None = None,
+        remote_hangup: bool = False,
+        force_after_grace: bool = False,
+    ) -> HangupDecision:
+        """Enforce `EtiquetteGate` before deleting/disconnecting the LiveKit room."""
+        if self.disconnected:
+            return self.runtime.request_hangup()
+
+        if remote_hangup:
+            decision = self.runtime.request_hangup(remote_hangup=True)
+            result = self.runtime.finalize_result(sip_status=200)
+            await self.publish_event({"type": "call_result", "result": result.model_dump(mode="json")})
+            self.disconnect_reason = reason
+            await self._perform_disconnect()
+            return decision
+
+        decision = self.runtime.request_hangup()
+        if not decision.allowed and decision.state == EtiquetteState.IDLE and self.speak_fn is not None:
+            farewell = farewell_text or self.runtime.etiquette.policy.default_farewell
+            self.runtime.record_agent_utterance(farewell, playback_completed=False)
+            await _maybe_await(self.speak_fn(farewell))
+            decision = self.runtime.request_hangup()
+
+        if not decision.allowed and not force_after_grace:
+            return decision
+
+        if decision.allowed and decision.wait_sec > 0:
+            await asyncio.sleep(decision.wait_sec)
+
+        result = self.runtime.finalize_result(sip_status=200)
+        await self.publish_event({"type": "call_result", "result": result.model_dump(mode="json")})
+        self.disconnect_reason = reason
+        await self._perform_disconnect()
+        return decision
+
+    def attach_room_listeners(self) -> None:
+        """Attach event and RPC handlers to a LiveKit `Room` if methods are present."""
+        if self.room is None:
+            return
+        on = getattr(self.room, "on", None)
+        if callable(on):
+            def _on_data_received(packet: Any, *args: Any, **kwargs: Any) -> None:
+                raw = getattr(packet, "data", packet)
+                self._spawn(self.handle_data_packet(raw))
+
+            def _on_participant_disconnected(*args: Any, **kwargs: Any) -> None:
+                self._spawn(self.handle_remote_hangup())
+
+            def _on_disconnected(*args: Any, **kwargs: Any) -> None:
+                self.disconnected = True
+                self.done_event.set()
+
+            on("data_received", _on_data_received)
+            on("participant_disconnected", _on_participant_disconnected)
+            on("disconnected", _on_disconnected)
+
+        lp = getattr(self.room, "local_participant", None)
+        register_rpc = getattr(lp, "register_rpc_method", None) if lp is not None else None
+        if callable(register_rpc):
+            for method_name in ("whisper_to_call", "send_dtmf", "cancel_call"):
+                def _make_handler(name: str) -> Callable[[Any], Awaitable[str]]:
+                    async def _rpc_handler(rpc_data: Any) -> str:
+                        raw_payload = getattr(rpc_data, "payload", "{}") or "{}"
+                        parsed = json.loads(raw_payload) if isinstance(raw_payload, str) else {}
+                        if isinstance(parsed, dict):
+                            parsed.setdefault("type", name)
+                        resp = await self.handle_data_packet(parsed)
+                        return json.dumps(resp, ensure_ascii=False)
+
+                    return _rpc_handler
+
+                register_rpc(method_name, _make_handler(method_name))
+
+    async def run_with_duration_cap(self, *, max_duration_sec: float | None = None) -> HangupDecision:
+        """Wait until call completes or hard 180s cap triggers gated shutdown."""
+        cap = min(
+            float(self.runtime.config.max_duration_sec if max_duration_sec is None else max_duration_sec),
+            float(DEFAULT_MAX_DURATION_SEC),
+        )
+        try:
+            await asyncio.wait_for(self.done_event.wait(), timeout=cap)
+        except TimeoutError:
+            return await self.gated_disconnect(
+                reason="max_duration_timeout",
+                force_after_grace=True,
+            )
+        return self.runtime.request_hangup()
+
+
 def _require_livekit_agents() -> Any:
     """Import `livekit.agents` lazily with an actionable installation message."""
     try:
@@ -350,11 +680,9 @@ async def entrypoint(ctx: Any) -> None:
             "OPENAI_API_KEY, and LIVEKIT_SIP_OUTBOUND_TRUNK_ID."
         )
 
-    # Hard duration safety cap inside the room lifecycle.
-    await asyncio.sleep(min(config.max_duration_sec, DEFAULT_MAX_DURATION_SEC))
-    decision = runtime.request_hangup()
-    if decision.allowed and decision.wait_sec > 0:
-        await asyncio.sleep(decision.wait_sec)
+    bridge = LiveKitMediaBridge(runtime=runtime, room=ctx.room)
+    bridge.attach_room_listeners()
+    await bridge.run_with_duration_cap(max_duration_sec=config.max_duration_sec)
 
 
 def build_worker_options(config: LiveKitAgentConfig | None = None) -> Any:

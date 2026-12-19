@@ -69,6 +69,35 @@ VOICE_INQUIRY_BEARER_TOKEN=dev-token \
   PYTHONPATH=src python3 -m voice_inquiry_mcp http --host 127.0.0.1 --port 8080
 ```
 
+### Launch the Live Operator Console
+
+```bash
+PYTHONPATH=src python3 -m voice_inquiry_mcp console --port 8765
+# Open http://127.0.0.1:8765/
+```
+
+The console binds to `127.0.0.1` by default (zero frontend build step, strict
+XSS escaping, optional `--bearer-token` required for non-loopback hosts) and
+lets you run sandbox inquiries (`confirmed` / `denied` / `uncertain` /
+`sip_480`), choose a persona profile (`personal` / `business`), inspect the
+`ivr_path[]` stepper and transcript, queue private live whispers, press manual
+RFC 4733 DTMF digits, and open the **Web / JSON Proof Receipt** link.
+
+### Persona Profiles & Proof Receipt Channels
+
+- **Persona Packs** (`src/voice_inquiry_mcp/persona_packs/`): switch between
+  `personal` (friendly personal errands/inventory/bookings), `business` (crisp
+  vendor/office inquiries with strict disclosure/confidentiality guards), or a
+  custom JSON file via `call_and_inquire(..., persona="business")` and the
+  console dropdown.
+- **Primary Receipt Channel — Web / JSON**: Because US A2P 10DLC carrier rules
+  limit outbound SMS for new numbers, the **Web Proof Receipt / JSON endpoint**
+  (`/api/calls/{id}/receipt`) is the primary receipt channel. Twilio outbound
+  SMS stays optional (`dry_run=True` by default).
+- **Inbound SMS Webhook Scaffold**: `POST /webhooks/twilio/sms` accepts Twilio
+  form or JSON payloads with optional HMAC-SHA1 `X-Twilio-Signature` validation
+  and returns escaped TwiML XML.
+
 ## Exposed MCP Tools
 
 | Tool | Purpose |
