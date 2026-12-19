@@ -93,7 +93,7 @@ Recommended timeline (target **~2:45**, leaving a 15 s buffer under the 3:00 cap
 
 1. **0:00–0:20** — Hook & title card: common voice-AI failures vs `voice-inquiry-mcp`.
 2. **0:20–0:45** — Architecture: deterministic guards (`PreDialGuard` → `IvrNavigator` → `HoldDetector` → `WhisperManager` → `EtiquetteGate` → `Extractor`), LiveKit Cloud pinned `agent_name` workers, optional Android local-SIM bridge.
-3. **0:45–0:57** — **PSTN Dial-In Segment**: real PSTN loopback recording to `<JUDGE_TEST_NUMBER>` (see **Live Judge Phone Line** below; the clip stays outside the repo and uses the masked number).
+3. **0:45–0:57** — **PSTN Dial-In Segment (planned, pending Twilio activation)**: use the masked PSTN loopback clip once the Twilio origination and loopback verification pass; the clip stays outside the repo and no loopback recording exists yet.
 4. **0:57–1:48** — Live Operator Console + **real LiveKit Cloud WebRTC call audio** (`en-US` confirmed): 2-stage ARS (`1 -> 2` RFC 4733 DTMF), hold music suppression + auto-resume, private Live Whisper (`queued -> injected -> consumed`, zero verbatim leak), 3-state `EtiquetteGate` farewell verification.
 5. **1:48–2:15** — Anti-hallucination receipt & A2P 10DLC design: `ko-KR` `uncertain` Web/JSON Proof Receipt (`/api/calls/{id}/receipt`), `personal` vs `business` confidentiality redaction, optional SMS note.
 6. **2:15–2:45** — Safety guards (`911`/`0120`/`060` hard-block, `180s` cap, `10 calls/hr`, `dry_run=True` default), `pytest -v` green output, MIT end card & `<JUDGE_TEST_NUMBER>`.
@@ -119,13 +119,8 @@ Before attaching Twilio credentials, verify `voice-inquiry-mcp` and
    - an optional recorder participant subscribing to both remote audio tracks.
 4. Delete the temporary room after each run so no idle rooms remain.
 
-> **Ready-to-run PSTN handoff (when Twilio access is attached):**
-> 1. Read and record Twilio account balance **before** testing (via Twilio Console or the Twilio Balance API).
-> 2. Back up the current Twilio phone number Voice URL / SIP Trunk configuration before changing anything.
-> 3. Create a **separate** Elastic SIP Trunk (or inbound origination rule) pointing to your LiveKit Cloud SIP endpoint and a **separate** LiveKit inbound trunk / dispatch rule for `voice-inquiry-sandbox-ivr`. Do **not** alter any unrelated outbound trunk.
-> 4. Keep `VOICE_INQUIRY_DRY_RUN=true` as the default; opt into live mode only for one allowlisted call to `<JUDGE_TEST_NUMBER>` (max 180 s), verify DTMF, hold music, etiquette gate, and receipt, then restore `VOICE_INQUIRY_DRY_RUN=true` and any modified number/trunk settings.
-> 5. Read and record Twilio account balance **after** testing.
-> 6. Never print, log, or commit real phone numbers, API keys, or Account SIDs.
+>
+> **Current PSTN status:** see **Judge Phone Line (Ready to Activate — PSTN Unverified)** below. The Twilio origination is not set yet and loopback attempts return SIP 403; do not change `japan-store-caller` or claim the phone line works until verification passes.
 
 ### Live Verification Note (`IvrNavigator`)
 
