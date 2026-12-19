@@ -385,6 +385,43 @@ def test_console_webhook_public_url_ignores_spoofed_host():
         )
         assert status == 200
         assert b"<Response><Message>" in raw
+
+        # Query string from request path is preserved when verifying against webhook_public_url.
+        qs_path = "/webhooks/twilio/sms?lang=ko-KR&step=1"
+        qs_public_url = f"{public_url}?lang=ko-KR&step=1"
+        qs_payload = qs_public_url + "".join(f"{k}{params[k]}" for k in sorted(params))
+        qs_sig = base64.b64encode(
+            hmac.new(token.encode("utf-8"), qs_payload.encode("utf-8"), hashlib.sha1).digest()
+        ).decode("ascii")
+
+        # Signature without query string MUST fail when request includes query string.
+        status, _, _ = _request(
+            port,
+            "POST",
+            qs_path,
+            body=form_bytes,
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Host": "evil.attacker.invalid",
+                "X-Twilio-Signature": valid_sig,
+            },
+        )
+        assert status == 403
+
+        # Signature including query string MUST succeed.
+        status, _, raw = _request(
+            port,
+            "POST",
+            qs_path,
+            body=form_bytes,
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Host": "evil.attacker.invalid",
+                "X-Twilio-Signature": qs_sig,
+            },
+        )
+        assert status == 200
+        assert b"<Response><Message>" in raw
     finally:
         httpd.shutdown()
         httpd.server_close()

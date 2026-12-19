@@ -12,7 +12,7 @@
 
 Multilingual phone inquiry MCP with safety & etiquette gates
 
-*(58 characters)*
+*(60 characters)*
 
 ## Inspiration
 

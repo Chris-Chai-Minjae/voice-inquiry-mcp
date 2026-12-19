@@ -12,7 +12,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlparse, urlunparse
 
 from voice_inquiry_mcp.models import CallResult, EtiquetteState, IvrMode
 from voice_inquiry_mcp.personas import list_personas, load_persona
@@ -324,7 +324,12 @@ def create_console_server(
                     return
                 sig = self.headers.get("X-Twilio-Signature", "")
                 if configured_webhook_url:
-                    full_url = configured_webhook_url
+                    req_query = urlparse(self.path).query
+                    if req_query:
+                        parsed_pub = urlparse(configured_webhook_url)
+                        full_url = urlunparse(parsed_pub._replace(query=req_query))
+                    else:
+                        full_url = configured_webhook_url
                 else:
                     req_host = self.headers.get("Host", f"{host}:{port}")
                     scheme = self.headers.get("X-Forwarded-Proto", "http")

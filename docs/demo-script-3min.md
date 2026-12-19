@@ -43,17 +43,17 @@
 
 ---
 
-### Segment 3 — 0:55–1:45 | Live Console Demo (ARS -> Hold -> Whisper -> Etiquette)
+### Segment 3 — 0:55–1:45 | PSTN Placeholder + Live Console & LiveKit Cloud Call Audio (ARS -> Hold -> Whisper -> Etiquette)
 
 | Time | Visual / Shot | On-Screen Callout |
 | --- | --- | --- |
-| 0:55–1:10 | In Live Operator Console (`127.0.0.1:8765`), enter `Trail Running Shoes (Size 10)`, leave Persona on `personal`, Scenario `confirmed`, click **Start Inquiry** | **2-Stage ARS: DTMF `1 → 2` (RFC 4733)** |
-| 1:10–1:24 | Zoom into the `ivr_path[]` stepper (`1 → 2`) and transcript showing `[HOLD] agent speech suppressed while waiting` followed by human pickup greeting resume | **Hold-Music Detector → Auto-Resume on Human Pickup** |
-| 1:24–1:34 | Queue a live whisper: *"Ask if they can hold one for 2 hours."* Show `queued → injected → consumed` status badge while verifying the raw whisper text is **not** read verbatim to the callee | **Live Whisper: Private Injection (Zero Leak)** |
-| 1:34–1:45 | Highlight the `EtiquetteGate` badge (`READY_TO_HANGUP`, `verified=true`). Briefly show side-by-side farewell lines for `en-US`, `ko-KR`, and `ja-JP` | **Code-Level Etiquette Gate: `en-US` / `ko-KR` / `ja-JP`** |
+| 0:55–1:03 | Explicit **PSTN Dial-In Placeholder** card (notes Twilio credentials pending; live call below uses real LiveKit Cloud WebRTC audio) | **PLACEHOLDER: PSTN Dial-In (Replace After Twilio Access)** |
+| 1:03–1:18 | Live Operator Console (`127.0.0.1:8765`) + **real LiveKit Cloud WebRTC call audio** (`en-US`, `confirmed`): 2-stage ARS DTMF `1 → 2` (dual-tone + RFC 4733) | **2-Stage ARS: DTMF `1 → 2` (RFC 4733 + LiveKit Audio)** |
+| 1:18–1:30 | Zoom into `ivr_path[]` (`1 → 2`) and `[HOLD] agent speech suppressed while waiting` with real hold music followed by human pickup resume | **Hold-Music Detector → Auto-Resume on Human Pickup** |
+| 1:30–1:45 | Highlight Live Whisper (`queued → injected → consumed`, zero verbatim leak) and `EtiquetteGate` (`READY_TO_HANGUP`, `verified=true`) with real farewell audio | **Live Whisper (Zero Leak) + 3-State Etiquette Gate** |
 
 **Voiceover (~115 words):**
-> "Let's watch it run in the Live Operator Console. We start a simulated flagship store call. First, the IVR navigator clears a two-stage ARS menu using RFC 4733 DTMF digits: one, then two. When hold music starts, the Hold Detector suppresses agent speech so it doesn't babble to a recording—then resumes immediately when a human picks up. Mid-call, an operator queues a private Live Whisper: 'ask if they can hold one for two hours.' It's injected privately and sanitized so the raw instruction never leaks verbatim. Finally, the Etiquette Gate locks hangup until the farewell in English, Korean, or Japanese actually finishes playback."
+> "Note that the PSTN dial-in slot is marked as a placeholder until Twilio credentials are attached—so right now you're hearing real end-to-end audio recorded from our LiveKit Cloud WebRTC rooms. The IVR navigator clears a two-stage ARS menu using RFC 4733 DTMF digits: one, then two—including a real fix for 'press two to speak with staff' prompts caught during live testing. When hold music plays, the Hold Detector suppresses agent speech and resumes on human pickup. Mid-call, a private Live Whisper is injected without leaking verbatim. Finally, the Etiquette Gate locks hangup until the farewell finishes playback."
 
 ---
 
