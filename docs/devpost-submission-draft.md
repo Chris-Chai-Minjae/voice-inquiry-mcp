@@ -1,0 +1,93 @@
+# Devpost Submission Draft — voice-inquiry-mcp
+
+> Copy/paste each section below into Devpost. Replace `<JUDGE_TEST_NUMBER>` only in the private Devpost judging field (never commit a real phone number to the public repository).
+
+---
+
+## Project Title
+
+**voice-inquiry-mcp**
+
+## Tagline (≤ 60 chars)
+
+Multilingual phone inquiry MCP with safety & etiquette gates
+
+*(58 characters)*
+
+## Inspiration
+
+Most voice AI demos shine in quiet web browsers and collapse the second they dial a real store. Real-world phone calls hit nested "Press 1" ARS menus, long stretches of hold music, noisy handoffs to human clerks, and ambiguous replies like *"maybe next Tuesday, I'm not sure."* Worse, naive agents hang up abruptly before a farewell finishes playing—or hallucinate *"in stock!"* from a hedged answer.
+
+We wanted an open-source phone inquiry tool focused on **big, practical work—not small talk**—that any MCP-compatible AI assistant can invoke safely across languages (`en-US`, `ko-KR`, `ja-JP`) without risking surprise phone bills, rude disconnects, or fabricated answers.
+
+## What it does
+
+**voice-inquiry-mcp** is a lightweight, MIT-licensed Model Context Protocol (MCP) server built for **Twilio Elastic SIP Trunking + LiveKit Cloud**. It wraps realtime voice calling inside deterministic, code-level guardrails:
+
+- **2-Stage IVR / ARS DTMF Navigation (`IvrNavigator`)**: Handles `auto`, `guided`, and `preset` modes using RFC 4733 DTMF digits (`1 → 2`) with a full `ivr_path[]` audit log.
+- **Hold-Music Detector & Auto-Resume (`HoldDetector`)**: Recognizes hold music and waiting prompts in English, Korean, and Japanese, suppresses agent inquiry speech while on hold, and resumes the moment a human associate picks up.
+- **Live Whisper (`WhisperManager`)**: `whisper_to_call(call_id, instruction)` injects private mid-call operator instructions (`queued → injected → consumed`) without speaking the raw instruction verbatim to the callee.
+- **Code-Level 3-State Etiquette Gate (`EtiquetteGate`)**: Blocks `end_call` / SIP `BYE` until a verified farewell in `en-US`, `ko-KR`, or `ja-JP` finishes audio playback (plus a short post-farewell grace pause). If the remote party hangs up first, it exits cleanly.
+- **Anti-Hallucination Evidence Extractor & Proof Receipt**: Ambiguous or hedged answers always resolve to `uncertain` with the verbatim `evidence_quote`—never falsely upgraded to `confirmed`.
+- **Auto-Fallback Multi-Store Race (`check_inventory_fallback`)**: Calls candidate stores sequentially, skips automatically on `denied`, `SIP 480`, timeout, or no-answer, and stops only on verified confirmation.
+- **Persona Profiles & Confidentiality Redaction**: Switch between `personal` and `business` personas (or custom local JSON files). The `business` persona enforces crisp tone and actively redacts blocked confidentiality phrases (e.g., `internal budget`, `client name`, `nda`) before outbound speech is sent or recorded.
+- **Live Operator Console & A2P-Aware Web Receipt**: Zero-build stdlib HTTP dashboard (`127.0.0.1:8765`) for launching sandbox inquiries, monitoring live phase badges (`IVR`/`HOLD`/`HUMAN`/`FAREWELL`/`DONE`), sending manual DTMF/whispers, and opening the **Web / JSON Proof Receipt** (`/api/calls/{id}/receipt`). Because US A2P 10DLC carrier rules restrict outbound SMS for new numbers, the Web/JSON Proof Receipt is primary while Twilio SMS stays optional.
+- **Pre-Dial Safety Guards (`PreDialGuard`)**: Hard-blocks emergency (`911`, `112`, `119`, `110`, `1339`, `999`, `000`), toll-free (`0120`), and premium (`060`, `1-900`) prefixes; enforces `dry_run=true` by default, explicit allowlist for live calls, 180 s hard duration cap, hourly rate limit (10 calls/hr), no auto-redial, and actionable `SIP 480` diagnostics.
+
+## How we built it
+
+- **Core MCP Server & Guards (Python 3.11+ / Pydantic)**: Zero external SDKs required to run the full offline simulator, HTTP/stdio MCP transports, Live Operator Console, and unit tests.
+- **Twilio Elastic SIP + LiveKit Cloud Adapters**:
+  - `voice_inquiry_mcp.adapters.livekit_agent` (`agent_name="voice-inquiry-mcp"`) wraps the deterministic runtime inside a LiveKit Cloud room bridge with RFC 4733 `publish_dtmf`, reliable data-channel events, defensive RPC/timestamp parsing, playback-completion gating, and a secret-free `check_live_readiness()` check.
+  - `voice_inquiry_mcp.adapters.sandbox_ivr_agent` (`agent_name="voice-inquiry-sandbox-ivr"`) simulates a judge-facing 2-stage ARS store IVR -> hold music -> human pickup -> configurable `confirmed` / `denied` / `uncertain` outcome in `en-US`, `ko-KR`, and `ja-JP`.
+  - Inbound Twilio SMS webhook scaffold (`POST /webhooks/twilio/sms`) fails closed without `twilio_auth_token`, validates HMAC-SHA1 `X-Twilio-Signature` against an explicit `webhook_public_url` (preventing spoofed `Host` header bypasses behind proxies/tunnels), and bounds the in-memory `inbound_sms_log` with `collections.deque`.
+- **Optional Android Local-SIM Bridge Concept**: Documented in `docs/adapters/android.md` for markets where local mobile origination is preferred over international SIP trunks.
+
+## Challenges we ran into
+
+1. **Preventing "polite" agents from hanging up too early**: An LLM saying *"thank you"* mid-conversation isn't a farewell, and firing SIP `BYE` immediately after TTS starts clips the audio. Solving this required a 3-state `EtiquetteGate` tied to actual playback completion plus graceful bypass on remote hangup.
+2. **Eliminating false stock confirmations**: Clerks often hedge (*"probably next week"*, *"I'm not sure"*, *"maybe in the afternoon"*). We built conservative multilingual negation/hedge rules in `extractor.py` so anything short of clear confirmation lands in `uncertain` with the original quote preserved.
+3. **Keeping Korean `010` mobile vs. international `010` IDD safe**: Prefix-matching `010` naively blocks valid domestic calls or misses international toll-free paths. Country-aware normalization in `PreDialGuard` separates true IDD prefixes from domestic mobile numbers while keeping emergency and toll-free hard-blocks intact.
+4. **Hardening webhook & RPC boundaries**: Real tunnels rewrite `Host` headers and live RPC streams can deliver malformed JSON or negative timestamps. Adding explicit `webhook_public_url` signature verification, a bounded `deque` SMS log, and defensive RPC/timestamp parsing kept the runtime resilient.
+
+## Accomplishments that we're proud of
+
+- **100% offline-testable out of the box** — judges can clone the MIT repo, run `pytest -v`, explore all 3 languages (`en-US`, `ko-KR`, `ja-JP`), and drive the Live Operator Console in under a minute with zero paid credentials.
+- **Zero-collision multi-agent LiveKit architecture** — pinned `agent_name` values let the inquiry agent and mock store IVR share a single LiveKit project cleanly without interfering with unrelated trunks.
+- **Confidentiality & safety baked into code, not just prompts** — persona redaction, whisper non-leak sanitization, `PreDialGuard`, and `EtiquetteGate` all execute deterministically.
+- **A2P 10DLC-aware Proof Receipt design** — delivers instant verifiable Web/JSON receipts without getting stuck on carrier SMS registration bottlenecks.
+
+## What's next
+
+- Expand verified etiquette & hedge-detection packs beyond `en-US`, `ko-KR`, and `ja-JP` (starting with `es-ES`, `fr-FR`, and `de-DE`).
+- Add optional persistent receipt storage (SQLite) alongside the in-memory bounded console registry.
+- Complete optional local-SIM Android companion prototype for domestic-only store lines.
+- Add real-time audio energy / music classification hooks alongside transcript-based hold detection.
+
+## Built with
+
+- `python`
+- `twilio` (Elastic SIP Trunking, Programmable SMS / TwiML webhook)
+- `livekit` (LiveKit Cloud Agents, WebRTC, RFC 4733 DTMF, Data Channels & RPC)
+- `model-context-protocol` (MCP `stdio` & Streamable HTTP `/mcp`)
+- `pydantic`
+- `pytest`
+- `html` / `css` / `javascript` (zero-build Live Operator Console)
+
+## Try It / Judge Instructions
+
+- **GitHub Repository (MIT):** `https://github.com/Chris-Chai-Minjae/voice-inquiry-mcp`
+- **Quick Offline Demo (zero API keys needed):**
+  ```bash
+  git clone https://github.com/Chris-Chai-Minjae/voice-inquiry-mcp.git
+  cd voice-inquiry-mcp
+  python3 -m pip install -e ".[dev]"
+  python3 -m pytest -v
+  PYTHONPATH=src python3 -m voice_inquiry_mcp console --port 8765
+  ```
+- **Live Sandbox Test Number (placeholder):** `<JUDGE_TEST_NUMBER>`  
+  *(Replace in Devpost's private submission form only; real calls remain gated by `VOICE_INQUIRY_ALLOWLIST` and `dry_run=true` by default.)*
+- **Live Readiness Check (never prints secret values):**
+  ```bash
+  PYTHONPATH=src python3 -c 'import json; from voice_inquiry_mcp.adapters.livekit_agent import check_live_readiness; print(json.dumps(check_live_readiness(), indent=2))'
+  ```

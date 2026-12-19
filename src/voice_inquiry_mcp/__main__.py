@@ -42,6 +42,11 @@ def main(argv: list[str] | None = None) -> int:
     console_p.add_argument("--host", default=os.getenv("VOICE_INQUIRY_CONSOLE_HOST", "127.0.0.1"))
     console_p.add_argument("--port", type=int, default=int(os.getenv("VOICE_INQUIRY_CONSOLE_PORT", "8765")))
     console_p.add_argument("--bearer-token", default=os.getenv("VOICE_INQUIRY_BEARER_TOKEN") or None)
+    console_p.add_argument(
+        "--webhook-public-url",
+        default=os.getenv("VOICE_INQUIRY_WEBHOOK_PUBLIC_URL") or None,
+        help="Explicit public URL used for Twilio HMAC-SHA1 webhook verification behind proxies.",
+    )
 
     args = parser.parse_args(argv)
     cmd = args.command or "demo"
@@ -84,6 +89,7 @@ def main(argv: list[str] | None = None) -> int:
             host=args.host,
             port=args.port,
             bearer_token=args.bearer_token,
+            webhook_public_url=args.webhook_public_url,
         )
         print(f"Serving voice-inquiry-mcp console on http://{args.host}:{args.port}/", file=sys.stderr)
         try:

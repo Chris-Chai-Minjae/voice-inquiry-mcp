@@ -169,8 +169,10 @@ async def test_entrypoint_consumes_quota_only_for_live_calls(monkeypatch: pytest
         self.etiquette = livekit_agent.EtiquetteGate(lang=payload.lang)
         self.hold_detector = livekit_agent.HoldDetector()
         self.whisper = livekit_agent.WhisperManager()
+        self.persona = livekit_agent.load_persona(payload.persona, allow_custom_paths=False)
         self.ivr = livekit_agent.IvrNavigator(mode=payload.ivr_mode)
         self.transcript = []
+        self.confidentiality_hits = []
         self.last_safety_check = None
 
     async def noop_run(self, *, max_duration_sec=None):
@@ -360,3 +362,111 @@ async def test_media_bridge_timeout_attempts_farewell_and_remote_hangup():
     remote_dec = await bridge2.handle_remote_hangup()
     assert remote_dec.bypassed_by_remote_hangup is True
     assert disconnected2["count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_livekit_defensive_rpc_and_timestamp_parsing():
+    from voice_inquiry_mcp.adapters.livekit_agent import LiveKitMediaBridge, _safe_timestamp_ms
+
+    assert _safe_timestamp_ms("125") == 125
+    assert _safe_timestamp_ms("125.9") == 125
+    assert _safe_timestamp_ms(-50) == 0
+    assert _safe_timestamp_ms("not-a-number") == 0
+    assert _safe_timestamp_ms(float("nan")) == 0
+    assert _safe_timestamp_ms(True) == 0
+    assert _safe_timestamp_ms(None) == 0
+
+    with pytest.raises(ValueError, match="JSON object"):
+        InquiryJobPayload.from_json('["not", "an", "object"]')
+    with pytest.raises(ValueError, match="Invalid job metadata JSON"):
+        InquiryJobPayload.from_json("{bad-json")
+
+    registered_rpcs: dict[str, object] = {}
+
+    class FakeParticipant:
+        def register_rpc_method(self, name: str, handler) -> None:
+            registered_rpcs[name] = handler
+
+    class FakeRoom:
+        local_participant = FakeParticipant()
+
+        def on(self, _event: str, _fn) -> None:
+            return None
+
+    class FakeRpcData:
+        def __init__(self, payload) -> None:
+            self.payload = payload
+
+    payload = InquiryJobPayload(session_id="rpc-1", target_number="+1-555-0100", dry_run=True)
+    rt = InquirySessionRuntime(payload=payload)
+    bridge = LiveKitMediaBridge(runtime=rt, room=FakeRoom())
+    bridge.attach_room_listeners()
+
+    # Malformed JSON & non-object JSON must return ok=False without raising.
+    whisper_rpc = registered_rpcs["whisper_to_call"]
+    bad_resp = json.loads(await whisper_rpc(FakeRpcData("{broken-json")))  # type: ignore[operator]
+    assert bad_resp["ok"] is False
+    list_resp = json.loads(await whisper_rpc(FakeRpcData('["not-dict"]')))  # type: ignore[operator]
+    assert list_resp["ok"] is False
+
+    # Bad timestamps must safely clamp to 0.
+    ok_resp = json.loads(
+        await whisper_rpc(  # type: ignore[operator]
+            FakeRpcData(json.dumps({"instruction": "Check warranty", "timestamp_ms": "bad"}))
+        )
+    )
+    assert ok_resp["ok"] is True
+    assert rt.whisper.get_queue("rpc-1")[0].created_at_ms == 0
+
+
+def test_livekit_runtime_redacts_business_confidentiality_terms():
+    payload = InquiryJobPayload(
+        session_id="biz-1",
+        target_number="+1-555-0100",
+        item="Laptop",
+        persona="business",
+        dry_run=True,
+    )
+    rt = InquirySessionRuntime(payload=payload)
+    _, sanitized = rt.prepare_agent_turn(
+        "We have an internal budget limit and a client name on file."
+    )
+    assert "internal budget" not in sanitized.lower()
+    assert "client name" not in sanitized.lower()
+    assert "[REDACTED]" in sanitized
+    assert "internal budget" in [h.lower() for h in rt.confidentiality_hits]
+
+    rt.record_agent_utterance("This purchase order approved yesterday.", playback_completed=False)
+    assert "purchase order approved" not in rt.transcript[-1].text.lower()
+    assert "[REDACTED]" in rt.transcript[-1].text
+
+
+def test_check_live_readiness_never_exposes_secrets():
+    from voice_inquiry_mcp.adapters.livekit_agent import check_live_readiness
+
+    secret_val = "sk-super-secret-value-DO-NOT-LEAK"
+    cfg = LiveKitAgentConfig(
+        livekit_url="wss://example.livekit.cloud",
+        livekit_api_key="LK_KEY_DO_NOT_LEAK",
+        livekit_api_secret="LK_SECRET_DO_NOT_LEAK",
+        openai_api_key=secret_val,
+        sip_outbound_trunk_id="ST_trunk_123",
+        dry_run=True,
+    )
+    report = check_live_readiness(cfg)
+    serialized = json.dumps(report)
+
+    assert report["dry_run"] is True
+    assert report["ready_for_live_call"] is False
+    assert report["missing_env"] == []
+    assert all(present is True for present in report["env_present"].values())
+    assert "livekit_agents" in report["sdks"]
+    assert "livekit_plugins_openai" in report["sdks"]
+    assert secret_val not in serialized
+    assert "LK_KEY_DO_NOT_LEAK" not in serialized
+    assert "LK_SECRET_DO_NOT_LEAK" not in serialized
+    assert "ST_trunk_123" not in serialized
+
+    incomplete = check_live_readiness(LiveKitAgentConfig(dry_run=False))
+    assert incomplete["ready_for_live_call"] is False
+    assert "OPENAI_API_KEY" in incomplete["missing_env"]

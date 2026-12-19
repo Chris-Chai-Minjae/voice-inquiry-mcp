@@ -8,6 +8,7 @@ import hmac
 import html
 import json
 import re
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from typing import Any
@@ -20,6 +21,7 @@ from voice_inquiry_mcp.store import CallRegistry
 
 MAX_CONSOLE_BODY_BYTES = 65_536  # 64 KiB
 MAX_TEXT_LEN = 500
+DEFAULT_MAX_INBOUND_SMS_LOG = 500
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _ALLOWED_SCENARIOS: frozenset[str] = frozenset(
     {"confirmed", "denied", "uncertain", "sip_480"}
@@ -132,7 +134,9 @@ def create_console_server(
     *,
     bearer_token: str | None = None,
     twilio_auth_token: str | None = None,
+    webhook_public_url: str | None = None,
     allow_unsigned_webhooks: bool = False,
+    max_inbound_sms_log: int = DEFAULT_MAX_INBOUND_SMS_LOG,
     registry: CallRegistry | None = None,
 ) -> ThreadingHTTPServer:
     """Create the lightweight operator console HTTP server.
@@ -140,12 +144,17 @@ def create_console_server(
     Binds to `127.0.0.1` by default and refuses unauthenticated binding on
     non-loopback interfaces. Inbound Twilio SMS webhooks fail closed unless
     `twilio_auth_token` is configured (or `allow_unsigned_webhooks=True` is
-    explicitly set for local dev/testing).
+    explicitly set for local dev/testing). Set `webhook_public_url` when behind
+    a reverse proxy or tunnel so HMAC-SHA1 verification does not trust raw
+    `Host` or `X-Forwarded-Proto` headers.
     """
+    if max_inbound_sms_log < 1:
+        raise ValueError("max_inbound_sms_log must be >= 1.")
     call_registry = registry or CallRegistry()
     expected = bearer_token.strip() if bearer_token else None
     webhook_token = twilio_auth_token.strip() if twilio_auth_token else None
-    inbound_sms_log: list[dict[str, str]] = []
+    configured_webhook_url = webhook_public_url.strip() if webhook_public_url else None
+    inbound_sms_log: deque[dict[str, str]] = deque(maxlen=max_inbound_sms_log)
     if host not in _LOOPBACK_HOSTS and not expected:
         raise ValueError(
             f"Refusing to bind unauthenticated console server to non-loopback host '{host}'. "
@@ -314,9 +323,12 @@ def create_console_server(
                     )
                     return
                 sig = self.headers.get("X-Twilio-Signature", "")
-                req_host = self.headers.get("Host", f"{host}:{port}")
-                scheme = self.headers.get("X-Forwarded-Proto", "http")
-                full_url = f"{scheme}://{req_host}{self.path}"
+                if configured_webhook_url:
+                    full_url = configured_webhook_url
+                else:
+                    req_host = self.headers.get("Host", f"{host}:{port}")
+                    scheme = self.headers.get("X-Forwarded-Proto", "http")
+                    full_url = f"{scheme}://{req_host}{self.path}"
                 if not verify_twilio_signature(full_url, params, sig, webhook_token):
                     self._send_json(403, {"error": "Invalid Twilio webhook signature."})
                     return
@@ -471,4 +483,6 @@ def create_console_server(
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             return
 
-    return ThreadingHTTPServer((host, port), _ConsoleHandler)
+    server = ThreadingHTTPServer((host, port), _ConsoleHandler)
+    server.inbound_sms_log = inbound_sms_log  # type: ignore[attr-defined]
+    return server

@@ -12,8 +12,10 @@ installed; those packages are imported lazily only when starting the worker.
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import inspect
 import json
+import math
 import os
 import re
 from collections.abc import Awaitable, Callable
@@ -32,6 +34,7 @@ from voice_inquiry_mcp.models import (
     TranscriptTurn,
     WhisperItem,
 )
+from voice_inquiry_mcp.personas import load_persona
 from voice_inquiry_mcp.safety import DEFAULT_MAX_DURATION_SEC, PreDialGuard
 from voice_inquiry_mcp.whisper import WhisperManager
 
@@ -57,6 +60,21 @@ def dtmf_code_for_digit(digit: str) -> int:
             f"Invalid DTMF digit '{digit}': must be a single character in [0-9*#]."
         )
     return _DTMF_CODES[clean]
+
+
+def _safe_timestamp_ms(value: Any) -> int:
+    """Parse a non-negative integer millisecond timestamp defensively."""
+    if value is None or isinstance(value, bool):
+        return 0
+    if isinstance(value, str) and not value.strip():
+        return 0
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    if not math.isfinite(numeric) or numeric < 0:
+        return 0
+    return int(numeric)
 
 
 def _looks_like_ivr_prompt(text: str) -> bool:
@@ -123,6 +141,40 @@ class LiveKitAgentConfig:
         )
 
 
+def _has_module(module_name: str) -> bool:
+    try:
+        return importlib.util.find_spec(module_name) is not None
+    except (ModuleNotFoundError, ValueError):
+        return False
+
+
+def check_live_readiness(config: LiveKitAgentConfig | None = None) -> dict[str, Any]:
+    """Verify required env vars and optional SDK availability without exposing secrets."""
+    cfg = config or LiveKitAgentConfig.from_env()
+    env_present = {
+        "LIVEKIT_URL": bool(cfg.livekit_url),
+        "LIVEKIT_API_KEY": bool(cfg.livekit_api_key),
+        "LIVEKIT_API_SECRET": bool(cfg.livekit_api_secret),
+        "OPENAI_API_KEY": bool(cfg.openai_api_key),
+        "LIVEKIT_SIP_OUTBOUND_TRUNK_ID": bool(cfg.sip_outbound_trunk_id),
+    }
+    missing_env = [name for name, present in env_present.items() if not present]
+    sdks = {
+        "livekit_agents": _has_module("livekit.agents"),
+        "livekit_plugins_openai": _has_module("livekit.plugins.openai"),
+    }
+    missing_sdks = [name for name, available in sdks.items() if not available]
+    return {
+        "ready_for_live_call": bool(not cfg.dry_run and not missing_env and not missing_sdks),
+        "dry_run": cfg.dry_run,
+        "agent_name": cfg.agent_name,
+        "env_present": env_present,
+        "missing_env": missing_env,
+        "sdks": sdks,
+        "missing_sdks": missing_sdks,
+    }
+
+
 @dataclass(frozen=True)
 class InquiryJobPayload:
     """Metadata payload passed to a LiveKit agent dispatch job."""
@@ -133,6 +185,7 @@ class InquiryJobPayload:
     item: str = ""
     lang: str = "en-US"
     caller_lang: str = "en-US"
+    persona: str = "personal"
     origin_country: str | None = None
     ivr_mode: IvrMode = IvrMode.AUTO
     preset_digits: tuple[str, ...] = field(default_factory=tuple)
@@ -146,7 +199,12 @@ class InquiryJobPayload:
     def from_json(cls, raw: str | dict[str, Any] | None) -> "InquiryJobPayload":
         if raw is None or raw == "":
             raise ValueError("Job metadata payload is required.")
-        data = json.loads(raw) if isinstance(raw, str) else dict(raw)
+        try:
+            data = json.loads(raw) if isinstance(raw, str) else dict(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid job metadata JSON: {exc}") from exc
+        if not isinstance(data, dict):
+            raise ValueError("Job metadata payload must be a JSON object.")
         session_id = str(data.get("session_id", "")).strip()
         target_number = str(data.get("target_number", "")).strip()
         if not session_id:
@@ -155,6 +213,12 @@ class InquiryJobPayload:
             raise ValueError("Job metadata requires 'target_number'.")
         raw_mode = str(data.get("ivr_mode", IvrMode.AUTO.value)).strip().lower()
         ivr_mode = IvrMode(raw_mode) if raw_mode in {m.value for m in IvrMode} else IvrMode.AUTO
+        raw_digits = data.get("preset_digits", [])
+        preset_digits = (
+            tuple(str(d) for d in raw_digits)
+            if isinstance(raw_digits, (list, tuple))
+            else ()
+        )
         return cls(
             session_id=session_id,
             target_number=target_number,
@@ -162,11 +226,12 @@ class InquiryJobPayload:
             item=str(data.get("item", "")).strip(),
             lang=str(data.get("lang", "en-US")).strip() or "en-US",
             caller_lang=str(data.get("caller_lang", "en-US")).strip() or "en-US",
+            persona=str(data.get("persona", "personal")).strip() or "personal",
             origin_country=str(data["origin_country"]).strip().upper()
             if data.get("origin_country")
             else None,
             ivr_mode=ivr_mode,
-            preset_digits=tuple(str(d) for d in data.get("preset_digits", [])),
+            preset_digits=preset_digits,
             dry_run=bool(data.get("dry_run", True)),
         )
 
@@ -193,11 +258,13 @@ class InquirySessionRuntime:
         self.etiquette = EtiquetteGate(lang=payload.lang)
         self.hold_detector = HoldDetector()
         self.whisper = WhisperManager()
+        self.persona = load_persona(payload.persona, allow_custom_paths=False)
         self.ivr = IvrNavigator(
             mode=payload.ivr_mode,
             preset_digits=list(payload.preset_digits),
         )
         self.transcript: list[TranscriptTurn] = []
+        self.confidentiality_hits: list[str] = []
         self.last_safety_check: SafetyCheckResult | None = None
 
     @property
@@ -229,7 +296,8 @@ class InquirySessionRuntime:
         timestamp_ms: int = 0,
     ) -> tuple[HoldTransition, IvrDecision | None]:
         """Feed incoming ASR/transcript text through HoldDetector and IvrNavigator."""
-        hold_tx = self.hold_detector.observe(text, is_music=is_music, timestamp_ms=timestamp_ms)
+        ts_ms = _safe_timestamp_ms(timestamp_ms)
+        hold_tx = self.hold_detector.observe(text, is_music=is_music, timestamp_ms=ts_ms)
         if text.strip():
             turn_speaker = "ivr" if speaker == "ivr" else "callee"
             self.transcript.append(
@@ -237,24 +305,32 @@ class InquirySessionRuntime:
                     speaker=turn_speaker,
                     text=text.strip(),
                     lang=self.payload.lang,
-                    timestamp_ms=timestamp_ms,
+                    timestamp_ms=ts_ms,
                 )
             )
         ivr_decision: IvrDecision | None = None
         if speaker == "ivr" and not is_music:
-            ivr_decision = self.ivr.next_step(text, timestamp_ms=timestamp_ms)
+            ivr_decision = self.ivr.next_step(text, timestamp_ms=ts_ms)
         return hold_tx, ivr_decision
 
     def queue_whisper(self, instruction: str, *, timestamp_ms: int = 0) -> WhisperItem:
-        return self.whisper.queue(self.call_id, instruction, timestamp_ms=timestamp_ms)
+        return self.whisper.queue(
+            self.call_id,
+            instruction,
+            timestamp_ms=_safe_timestamp_ms(timestamp_ms),
+        )
 
     def prepare_agent_turn(self, draft_utterance: str, *, timestamp_ms: int = 0) -> tuple[str, str]:
         """Inject pending whispers as a private system note and sanitize outbound speech."""
-        injected = self.whisper.inject_pending(self.call_id, timestamp_ms=timestamp_ms)
+        ts_ms = _safe_timestamp_ms(timestamp_ms)
+        injected = self.whisper.inject_pending(self.call_id, timestamp_ms=ts_ms)
         note = self.whisper.build_private_system_note(injected)
         sanitized = self.whisper.sanitize_agent_utterance(draft_utterance, injected)
+        sanitized, blocked = self.persona.redact_blocked_phrases(sanitized)
+        if blocked:
+            self.confidentiality_hits.extend(blocked)
         if injected:
-            self.whisper.consume_injected(self.call_id, timestamp_ms=timestamp_ms)
+            self.whisper.consume_injected(self.call_id, timestamp_ms=ts_ms)
         return note, sanitized
 
     def record_agent_utterance(
@@ -264,13 +340,16 @@ class InquirySessionRuntime:
         playback_completed: bool = False,
         timestamp_ms: int = 0,
     ) -> None:
-        self.etiquette.record_agent_turn(text, playback_completed=playback_completed)
+        safe_text, blocked = self.persona.redact_blocked_phrases(text)
+        if blocked:
+            self.confidentiality_hits.extend(blocked)
+        self.etiquette.record_agent_turn(safe_text, playback_completed=playback_completed)
         self.transcript.append(
             TranscriptTurn(
                 speaker="agent",
-                text=text,
+                text=safe_text,
                 lang=self.payload.lang,
-                timestamp_ms=timestamp_ms,
+                timestamp_ms=_safe_timestamp_ms(timestamp_ms),
                 playback_completed=playback_completed,
             )
         )
@@ -314,6 +393,7 @@ class InquirySessionRuntime:
             target_number=self.payload.target_number,
             lang=self.payload.lang,
             item=self.payload.item,
+            persona=self.persona.id,
             dry_run=effective_dry_run,
             status=extraction.status,
             confidence=extraction.confidence,
@@ -425,7 +505,7 @@ class LiveKitMediaBridge:
             return {"ok": False, "error": "Control packet must be a JSON object."}
 
         action = str(data.get("type") or data.get("action") or "").strip().lower()
-        timestamp_ms = int(data.get("timestamp_ms", 0) or 0)
+        timestamp_ms = _safe_timestamp_ms(data.get("timestamp_ms", 0))
 
         if action in ("whisper_to_call", "whisper"):
             instruction = str(data.get("instruction", "")).strip()
@@ -612,9 +692,26 @@ class LiveKitMediaBridge:
                 def _make_handler(name: str) -> Callable[[Any], Awaitable[str]]:
                     async def _rpc_handler(rpc_data: Any) -> str:
                         raw_payload = getattr(rpc_data, "payload", "{}") or "{}"
-                        parsed = json.loads(raw_payload) if isinstance(raw_payload, str) else {}
-                        if isinstance(parsed, dict):
-                            parsed.setdefault("type", name)
+                        try:
+                            if isinstance(raw_payload, bytes):
+                                parsed = json.loads(raw_payload.decode("utf-8"))
+                            elif isinstance(raw_payload, str):
+                                parsed = json.loads(raw_payload)
+                            elif isinstance(raw_payload, dict):
+                                parsed = dict(raw_payload)
+                            else:
+                                return json.dumps(
+                                    {"ok": False, "error": "Unsupported RPC payload type."}
+                                )
+                        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                            return json.dumps(
+                                {"ok": False, "error": f"Invalid RPC JSON payload: {exc}"}
+                            )
+                        if not isinstance(parsed, dict):
+                            return json.dumps(
+                                {"ok": False, "error": "RPC payload must be a JSON object."}
+                            )
+                        parsed.setdefault("type", name)
                         resp = await self.handle_data_packet(parsed)
                         return json.dumps(resp, ensure_ascii=False)
 

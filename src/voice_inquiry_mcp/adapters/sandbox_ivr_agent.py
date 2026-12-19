@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import math
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -419,13 +420,27 @@ def _require_livekit_agents() -> Any:
 async def entrypoint(ctx: Any) -> None:
     """LiveKit Cloud entrypoint for `agent_name='voice-inquiry-sandbox-ivr'`."""
     raw_meta = getattr(ctx.job, "metadata", "") or "{}"
-    meta = json.loads(raw_meta) if isinstance(raw_meta, str) else dict(raw_meta)
+    meta: dict[str, Any]
+    try:
+        if isinstance(raw_meta, bytes):
+            loaded = json.loads(raw_meta.decode("utf-8"))
+        elif isinstance(raw_meta, str):
+            loaded = json.loads(raw_meta)
+        elif isinstance(raw_meta, dict):
+            loaded = dict(raw_meta)
+        else:
+            loaded = {}
+        meta = loaded if isinstance(loaded, dict) else {}
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        meta = {}
     lang = str(meta.get("lang", os.getenv("SANDBOX_IVR_LANG", "en-US"))).strip() or "en-US"
     outcome = str(meta.get("outcome", os.getenv("SANDBOX_IVR_OUTCOME", "confirmed"))).strip()
     if outcome not in ("confirmed", "denied", "uncertain"):
         outcome = "confirmed"
     try:
         hold_delay_sec = float(meta.get("hold_delay_sec", os.getenv("SANDBOX_IVR_HOLD_DELAY_SEC", "2.0")))
+        if not math.isfinite(hold_delay_sec) or hold_delay_sec < 0:
+            hold_delay_sec = 2.0
     except (TypeError, ValueError):
         hold_delay_sec = 2.0
 

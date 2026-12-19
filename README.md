@@ -133,8 +133,16 @@ Copy `.env.example` to `.env` and configure:
 - `VOICE_INQUIRY_DRY_RUN=true` (leave `true` until allowlist is configured)
 
 See `src/voice_inquiry_mcp/adapters/twilio_livekit.py` for the env-driven
-adapter scaffold and [docs/adapters/android.md](docs/adapters/android.md) for
-the optional local SIM bridge concept.
+adapter scaffold, [docs/adapters/android.md](docs/adapters/android.md) for
+the optional local SIM bridge concept, and [docs/demo-script-3min.md](docs/demo-script-3min.md)
+/ [docs/devpost-submission-draft.md](docs/devpost-submission-draft.md) for the
+hackathon demo storyboard and submission draft.
+
+Check live worker readiness without printing any secret values:
+
+```bash
+PYTHONPATH=src python3 -c 'import json; from voice_inquiry_mcp.adapters.livekit_agent import check_live_readiness; print(json.dumps(check_live_readiness(), indent=2))'
+```
 
 ## License
 

@@ -329,3 +329,91 @@ def test_console_webhook_fails_closed_without_auth_token():
     finally:
         httpd2.shutdown()
         httpd2.server_close()
+
+
+def test_console_webhook_public_url_ignores_spoofed_host():
+    import base64
+    import hashlib
+    import hmac
+    from urllib.parse import urlencode
+
+    public_url = "https://proxy.example.com/webhooks/twilio/sms"
+    token = "proxy-secret-token"
+    params = {"From": "+15550101", "To": "+15550100", "Body": "Ping", "MessageSid": "SM_PROXY_1"}
+    form_bytes = urlencode(params).encode("utf-8")
+
+    # Signature computed against explicit public_url (NOT spoofed Host header).
+    payload = public_url + "".join(f"{k}{params[k]}" for k in sorted(params))
+    valid_sig = base64.b64encode(
+        hmac.new(token.encode("utf-8"), payload.encode("utf-8"), hashlib.sha1).digest()
+    ).decode("ascii")
+
+    spoofed_url = "http://evil.attacker.invalid/webhooks/twilio/sms"
+    spoof_payload = spoofed_url + "".join(f"{k}{params[k]}" for k in sorted(params))
+    spoof_sig = base64.b64encode(
+        hmac.new(token.encode("utf-8"), spoof_payload.encode("utf-8"), hashlib.sha1).digest()
+    ).decode("ascii")
+
+    httpd, port = _start_server(twilio_auth_token=token, webhook_public_url=public_url)
+    try:
+        # Signature signed for spoofed Host must be rejected.
+        status, _, _ = _request(
+            port,
+            "POST",
+            "/webhooks/twilio/sms",
+            body=form_bytes,
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Host": "evil.attacker.invalid",
+                "X-Twilio-Signature": spoof_sig,
+            },
+        )
+        assert status == 403
+
+        # Signature signed for configured webhook_public_url succeeds even with spoofed Host.
+        status, _, raw = _request(
+            port,
+            "POST",
+            "/webhooks/twilio/sms",
+            body=form_bytes,
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Host": "evil.attacker.invalid",
+                "X-Forwarded-Proto": "http",
+                "X-Twilio-Signature": valid_sig,
+            },
+        )
+        assert status == 200
+        assert b"<Response><Message>" in raw
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_console_inbound_sms_log_is_bounded():
+    from urllib.parse import urlencode
+
+    with pytest.raises(ValueError, match="max_inbound_sms_log"):
+        create_console_server(host="127.0.0.1", port=0, max_inbound_sms_log=0)
+
+    httpd, port = _start_server(allow_unsigned_webhooks=True, max_inbound_sms_log=3)
+    try:
+        for i in range(6):
+            form_bytes = urlencode(
+                {"From": "+15550101", "Body": f"msg-{i}", "MessageSid": f"SM_{i}"}
+            ).encode("utf-8")
+            status, _, _ = _request(
+                port,
+                "POST",
+                "/webhooks/twilio/sms",
+                body=form_bytes,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+            assert status == 200
+
+        log = list(httpd.inbound_sms_log)  # type: ignore[attr-defined]
+        assert len(log) == 3
+        assert [entry["body"] for entry in log] == ["msg-3", "msg-4", "msg-5"]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
