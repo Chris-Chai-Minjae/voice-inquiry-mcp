@@ -91,6 +91,7 @@ class CallResult(BaseModel):
     target_number: str
     lang: str = "en-US"
     item: str = ""
+    persona: str = "personal"
     dry_run: bool = True
     status: InquiryStatus
     confidence: float = Field(ge=0.0, le=1.0)

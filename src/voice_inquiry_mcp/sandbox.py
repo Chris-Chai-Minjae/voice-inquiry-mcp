@@ -16,6 +16,7 @@ from voice_inquiry_mcp.models import (
     IvrMode,
     TranscriptTurn,
 )
+from voice_inquiry_mcp.personas import load_persona
 from voice_inquiry_mcp.safety import PreDialGuard, diagnose_sip_error
 from voice_inquiry_mcp.whisper import WhisperManager
 
@@ -90,6 +91,7 @@ def run_sandbox_call(
     ivr_mode: IvrMode = IvrMode.AUTO,
     preset_digits: list[str] | None = None,
     whisper_instruction: str | None = None,
+    persona: str = "personal",
     dry_run: bool = True,
     guard: PreDialGuard | None = None,
     whisper_manager: WhisperManager | None = None,
@@ -100,6 +102,7 @@ def run_sandbox_call(
     safety_guard = guard or PreDialGuard()
     whispers = whisper_manager or WhisperManager()
     policy = load_etiquette_policy(lang)
+    persona_profile = load_persona(persona)
     script = _script_for(lang)
 
     # Step 1: Pre-dial safety guard.
@@ -128,6 +131,7 @@ def run_sandbox_call(
             target_number=check.normalized_number or target_number,
             lang=policy.lang,
             item=item,
+            persona=persona_profile.id,
             dry_run=dry_run,
             status=InquiryStatus.UNCERTAIN,
             confidence=0.0,
@@ -165,6 +169,7 @@ def run_sandbox_call(
             target_number=check.normalized_number,
             lang=policy.lang,
             item=item,
+            persona=persona_profile.id,
             dry_run=dry_run,
             status=InquiryStatus.UNCERTAIN,
             confidence=0.0,
@@ -322,6 +327,7 @@ def run_sandbox_call(
         target_number=check.normalized_number,
         lang=policy.lang,
         item=item,
+        persona=persona_profile.id,
         dry_run=dry_run,
         status=extracted.status,
         confidence=extracted.confidence,

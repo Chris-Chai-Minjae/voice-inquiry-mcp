@@ -43,6 +43,8 @@ where = ["src"]
 voice_inquiry_mcp = [
   "etiquette_packs/*.json",
   "safety_packs/*.json",
+  "persona_packs/*.json",
+  "static/*",
 ]
 
 [tool.pytest.ini_options]

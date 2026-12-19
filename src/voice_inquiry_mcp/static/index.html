@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>voice-inquiry-mcp — Live Operator Console</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">VI</div>
+      <div>
+        <h1>voice-inquiry-mcp</h1>
+        <p class="subtitle">Live Operator Console &middot; IVR, Hold, Whisper &amp; Etiquette Gate</p>
+      </div>
+    </div>
+    <div class="topbar-badges">
+      <span class="pill pill-dryrun">DRY-RUN SANDBOX</span>
+      <span id="conn-badge" class="pill pill-neutral">Ready</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="column-left">
+      <article class="card">
+        <div class="card-header">
+          <h2>Start Sandbox Inquiry</h2>
+          <span class="pill pill-soft">No PSTN spend</span>
+        </div>
+        <form id="start-form" class="form-grid" autocomplete="off">
+          <label class="field">
+            <span>Item to check</span>
+            <input id="item-input" name="item" type="text" maxlength="200" required
+                   value="Trail Running Shoes (Size 10)" />
+          </label>
+          <div class="field-row">
+            <label class="field">
+              <span>Caller language</span>
+              <select id="caller-lang" name="caller_lang">
+                <option value="en-US" selected>en-US</option>
+                <option value="ko-KR">ko-KR</option>
+                <option value="ja-JP">ja-JP</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Callee language</span>
+              <select id="callee-lang" name="callee_lang">
+                <option value="en-US" selected>en-US</option>
+                <option value="ko-KR">ko-KR</option>
+                <option value="ja-JP">ja-JP</option>
+              </select>
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Persona profile</span>
+              <select id="persona-select" name="persona">
+                <option value="personal" selected>personal (friendly)</option>
+                <option value="business">business (professional)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Scenario</span>
+              <select id="scenario-select" name="scenario">
+                <option value="confirmed" selected>confirmed (in stock)</option>
+                <option value="denied">denied (sold out)</option>
+                <option value="uncertain">uncertain (ambiguous)</option>
+                <option value="sip_480">sip_480 (unavailable)</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span>Optional initial whisper</span>
+            <input id="init-whisper" name="whisper_instruction" type="text" maxlength="300"
+                   placeholder="Ask if they can hold one for 2 hours." />
+          </label>
+          <button id="start-btn" type="submit" class="btn btn-primary">
+            Run Sandbox Inquiry
+          </button>
+        </form>
+        <p id="form-error" class="error-banner" hidden></p>
+      </article>
+
+      <article class="card">
+        <div class="card-header">
+          <h2>Recent Sessions</h2>
+          <span id="call-count" class="muted">0</span>
+        </div>
+        <ul id="recent-list" class="recent-list">
+          <li class="empty-state">No sandbox calls yet.</li>
+        </ul>
+      </article>
+    </section>
+
+    <section class="column-right">
+      <article class="card" id="live-state-card">
+        <div class="card-header">
+          <div>
+            <h2>Live Call State</h2>
+            <p id="call-meta" class="muted">Start a sandbox inquiry to inspect IVR, hold, whisper, and receipt.</p>
+          </div>
+          <div class="phase-group">
+            <span id="phase-badge" class="pill pill-phase">IDLE</span>
+            <button id="cancel-btn" type="button" class="btn btn-ghost btn-sm" disabled>Cancel</button>
+          </div>
+        </div>
+
+        <div class="stepper-wrap">
+          <span class="label-sm">IVR Path</span>
+          <div id="ivr-stepper" class="ivr-stepper">
+            <span class="muted">—</span>
+          </div>
+        </div>
+
+        <div class="transcript-box">
+          <div class="section-row">
+            <span class="label-sm">Live Transcript</span>
+            <span id="translated-inline" class="muted"></span>
+          </div>
+          <ul id="transcript-list" class="transcript-list">
+            <li class="empty-state">Waiting for call trace...</li>
+          </ul>
+        </div>
+      </article>
+
+      <div class="controls-grid">
+        <article class="card">
+          <div class="card-header">
+            <h2>Live Whisper</h2>
+            <span class="pill pill-soft">Private</span>
+          </div>
+          <form id="whisper-form" class="whisper-form" autocomplete="off">
+            <input id="whisper-input" type="text" maxlength="300" disabled
+                   placeholder="Send private instruction to next agent turn..." />
+            <button id="whisper-btn" type="submit" class="btn btn-secondary" disabled>Queue</button>
+          </form>
+          <ul id="whisper-list" class="whisper-list">
+            <li class="empty-state">No whispers queued.</li>
+          </ul>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <h2>Manual DTMF Keypad</h2>
+            <span class="muted">RFC 4733</span>
+          </div>
+          <div id="dtmf-keypad" class="keypad" aria-label="DTMF keypad"></div>
+        </article>
+      </div>
+
+      <article class="card receipt-card" id="receipt-card">
+        <div class="card-header">
+          <h2>Proof Receipt</h2>
+          <div class="receipt-badges">
+            <span id="etiquette-badge" class="pill pill-neutral">Etiquette Pending</span>
+            <span id="status-badge" class="pill pill-neutral">—</span>
+          </div>
+        </div>
+        <div class="receipt-grid">
+          <div>
+            <span class="label-sm">Evidence Quote</span>
+            <p id="evidence-quote" class="quote-text">—</p>
+          </div>
+          <div>
+            <span class="label-sm">Translated Quote</span>
+            <p id="translated-quote" class="quote-text">—</p>
+          </div>
+        </div>
+        <div class="receipt-links">
+          <span class="label-sm">Primary Receipt Channel (Web / JSON)</span>
+          <div class="link-row">
+            <a id="receipt-json-link" class="pill pill-dryrun link-pill" href="#" target="_blank" rel="noopener noreferrer" hidden>Open Receipt JSON</a>
+            <a id="call-json-link" class="pill pill-soft link-pill" href="#" target="_blank" rel="noopener noreferrer" hidden>Full Call Trace JSON</a>
+          </div>
+        </div>
+        <div class="sms-wrap">
+          <div class="section-row">
+            <span class="label-sm">Optional SMS Fallback Preview (US A2P 10DLC limits apply)</span>
+            <span id="confidence-label" class="muted">Confidence: —</span>
+          </div>
+          <pre id="sms-preview" class="sms-preview">—</pre>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

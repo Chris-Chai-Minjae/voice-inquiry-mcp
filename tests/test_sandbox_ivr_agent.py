@@ -74,3 +74,48 @@ def test_sandbox_ivr_invalid_outcome_and_early_pickup_rejected():
     machine.start()
     with pytest.raises(RuntimeError):
         machine.advance_hold_to_human()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang", ["en-US", "ko-KR", "ja-JP"])
+@pytest.mark.parametrize("outcome", ["confirmed", "denied", "uncertain"])
+async def test_sandbox_ivr_bridge_dtmf_and_data_packets(lang: str, outcome: str):
+    import json
+    from voice_inquiry_mcp.adapters.sandbox_ivr_agent import SandboxIvrLiveKitBridge
+
+    published: list[dict] = []
+
+    class FakeParticipant:
+        async def publish_data(self, raw: bytes, reliable: bool = True) -> None:
+            published.append(json.loads(raw.decode("utf-8")))
+
+    class FakeRoom:
+        def __init__(self) -> None:
+            self.local_participant = FakeParticipant()
+            self.handlers = {}
+
+        def on(self, event: str, fn) -> None:
+            self.handlers[event] = fn
+
+    machine = SandboxIvrStateMachine(lang=lang, outcome=outcome)  # type: ignore[arg-type]
+    room = FakeRoom()
+    bridge = SandboxIvrLiveKitBridge(machine=machine, room=room, hold_delay_sec=0.0)
+    bridge.attach_room_listeners()
+    assert "dtmf_received" in room.handlers
+    assert "data_received" in room.handlers
+
+    opening = await bridge.start()
+    assert opening.stage == SandboxIvrStage.STAGE_1_MENU
+
+    stage2 = await bridge.handle_dtmf("1")
+    assert stage2.stage == SandboxIvrStage.STAGE_2_MENU
+
+    human = await bridge.handle_dtmf("2", auto_advance_hold=True)
+    assert human.stage == SandboxIvrStage.HUMAN_GREETING
+
+    ans = await bridge.handle_data_packet(
+        json.dumps({"type": "caller_speech", "text": "Do you have it in stock?"})
+    )
+    assert ans["ok"] is True
+    assert ans["stage"] == SandboxIvrStage.ANSWERED.value
+    assert len(published) >= 5

@@ -173,8 +173,8 @@ async def test_entrypoint_consumes_quota_only_for_live_calls(monkeypatch: pytest
         self.transcript = []
         self.last_safety_check = None
 
-    async def noop_sleep(_sec: float) -> None:
-        return None
+    async def noop_run(self, *, max_duration_sec=None):
+        return self.runtime.request_hangup()
 
     class FakeParticipant:
         async def publish_data(self, _data: bytes, reliable: bool = True) -> None:
@@ -196,7 +196,7 @@ async def test_entrypoint_consumes_quota_only_for_live_calls(monkeypatch: pytest
             return None
 
     monkeypatch.setattr(livekit_agent.InquirySessionRuntime, "__init__", fake_runtime_init)
-    monkeypatch.setattr(livekit_agent.asyncio, "sleep", noop_sleep)
+    monkeypatch.setattr(livekit_agent.LiveKitMediaBridge, "run_with_duration_cap", noop_run)
     monkeypatch.setenv("LIVEKIT_URL", "wss://example.livekit.cloud")
     monkeypatch.setenv("LIVEKIT_API_KEY", "APIkey")
     monkeypatch.setenv("LIVEKIT_API_SECRET", "secret")
@@ -224,3 +224,139 @@ async def test_entrypoint_consumes_quota_only_for_live_calls(monkeypatch: pytest
         await livekit_agent.entrypoint(
             FakeCtx(json.dumps({"session_id": "live-2", "target_number": "+1-555-0100", "dry_run": False}))
         )
+
+
+@pytest.mark.asyncio
+async def test_media_bridge_dtmf_whisper_playback_gate_and_timeout():
+    from voice_inquiry_mcp.adapters.livekit_agent import LiveKitMediaBridge, dtmf_code_for_digit
+
+    assert dtmf_code_for_digit("0") == 0
+    assert dtmf_code_for_digit("9") == 9
+    assert dtmf_code_for_digit("*") == 10
+    assert dtmf_code_for_digit("#") == 11
+    with pytest.raises(ValueError):
+        dtmf_code_for_digit("A")
+
+    dtmf_calls: list[tuple[int, str]] = []
+    data_packets: list[bytes] = []
+    disconnected = {"count": 0}
+    spoken: list[str] = []
+
+    class FakeParticipant:
+        async def publish_dtmf(self, code: int, digit: str) -> None:
+            dtmf_calls.append((code, digit))
+
+        async def publish_data(self, data: bytes, reliable: bool = True) -> None:
+            data_packets.append(data)
+
+    class FakeRoom:
+        def __init__(self) -> None:
+            self.local_participant = FakeParticipant()
+            self.handlers = {}
+
+        def on(self, event: str, fn) -> None:
+            self.handlers[event] = fn
+
+        async def delete_room(self) -> None:
+            disconnected["count"] += 1
+
+    payload = InquiryJobPayload(
+        session_id="bridge-1",
+        target_number="+1-555-0100",
+        target_name="Demo Store",
+        item="Trail Shoes",
+        lang="en-US",
+        dry_run=True,
+    )
+    cfg = LiveKitAgentConfig(allowlist=("+1-555-0100",), dry_run=True, max_duration_sec=1)
+    rt = InquirySessionRuntime(payload=payload, config=cfg)
+    room = FakeRoom()
+
+    async def fake_speak(text: str) -> None:
+        spoken.append(text)
+        # Playback completion event arrives after TTS finishes.
+        await bridge.handle_agent_speech_completed()
+
+    bridge = LiveKitMediaBridge(runtime=rt, room=room, speak_fn=fake_speak)
+    bridge.attach_room_listeners()
+    assert "data_received" in room.handlers
+    assert "participant_disconnected" in room.handlers
+
+    # IVR speech triggers RFC 4733 DTMF publish automatically.
+    _, decision = await bridge.handle_user_speech(
+        "Press 1 for store inventory, or 2 for hours.",
+        timestamp_ms=100,
+    )
+    assert decision is not None and decision.digit == "1"
+    assert dtmf_calls == [(1, "1")]
+
+    # Data packet whisper + manual DTMF.
+    w_ack = await bridge.handle_data_packet(
+        json.dumps({"type": "whisper_to_call", "instruction": "Ask about 2 hour hold"})
+    )
+    assert w_ack["ok"] is True
+    assert w_ack["status"] == "queued"
+
+    d_ack = await bridge.handle_data_packet(
+        json.dumps({"type": "send_dtmf", "digit": "#", "reason": "Confirm extension"})
+    )
+    assert d_ack["ok"] is True
+    assert dtmf_calls[-1] == (11, "#")
+
+    # Disconnect is blocked before farewell completes playback when no speak_fn is attached.
+    bridge_no_tts = LiveKitMediaBridge(runtime=rt, room=room)
+    rt.record_agent_utterance("Thank you, goodbye!", playback_completed=False, timestamp_ms=500)
+    blocked = await bridge_no_tts.gated_disconnect(reason="early_end")
+    assert blocked.allowed is False
+    assert disconnected["count"] == 0
+
+    # Marking playback completed unblocks gated disconnect.
+    await bridge.handle_agent_speech_completed()
+    rt.etiquette.post_farewell_wait_sec = 0.0
+    allowed = await bridge.gated_disconnect(reason="completed")
+    assert allowed.allowed is True
+    assert disconnected["count"] == 1
+    assert data_packets
+
+
+@pytest.mark.asyncio
+async def test_media_bridge_timeout_attempts_farewell_and_remote_hangup():
+    from voice_inquiry_mcp.adapters.livekit_agent import LiveKitMediaBridge
+
+    spoken: list[str] = []
+    disconnected = {"count": 0}
+
+    payload = InquiryJobPayload(
+        session_id="timeout-1",
+        target_number="+1-555-0100",
+        lang="en-US",
+        dry_run=True,
+    )
+    rt = InquirySessionRuntime(payload=payload)
+    rt.etiquette.post_farewell_wait_sec = 0.0
+
+    async def fake_speak(text: str) -> None:
+        spoken.append(text)
+        await bridge.handle_agent_speech_completed()
+
+    async def fake_disconnect() -> None:
+        disconnected["count"] += 1
+
+    bridge = LiveKitMediaBridge(runtime=rt, speak_fn=fake_speak, disconnect_fn=fake_disconnect)
+    decision = await bridge.run_with_duration_cap(max_duration_sec=0.05)
+    assert decision.allowed is True
+    assert len(spoken) == 1
+    assert disconnected["count"] == 1
+    assert bridge.disconnect_reason == "max_duration_timeout"
+
+    # Remote hangup bypasses farewell wait immediately.
+    rt2 = InquirySessionRuntime(payload=payload)
+    disconnected2 = {"count": 0}
+
+    async def fake_disconnect2() -> None:
+        disconnected2["count"] += 1
+
+    bridge2 = LiveKitMediaBridge(runtime=rt2, disconnect_fn=fake_disconnect2)
+    remote_dec = await bridge2.handle_remote_hangup()
+    assert remote_dec.bypassed_by_remote_hangup is True
+    assert disconnected2["count"] == 1
