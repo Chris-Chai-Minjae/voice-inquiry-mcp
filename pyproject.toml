@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "voice-inquiry-mcp"
+version = "0.1.0"
+description = "Open-source multilingual phone inquiry MCP server (Twilio Elastic SIP + LiveKit) with IVR DTMF navigation, code-level etiquette gates, and evidence-backed JSON."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [
+  { name = "Chris Chai", email = "alsddong@gmail.com" },
+]
+dependencies = [
+  "pydantic>=2.0",
+]
+
+[project.optional-dependencies]
+http = [
+  "starlette>=0.38",
+  "uvicorn>=0.30",
+]
+mcp = [
+  "mcp>=1.0",
+]
+twilio-livekit = [
+  "twilio>=9.0",
+  "livekit>=0.17",
+  "livekit-api>=0.7",
+]
+dev = [
+  "pytest>=8.0",
+]
+
+[project.scripts]
+voice-inquiry-mcp = "voice_inquiry_mcp.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+voice_inquiry_mcp = [
+  "etiquette_packs/*.json",
+  "safety_packs/*.json",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
