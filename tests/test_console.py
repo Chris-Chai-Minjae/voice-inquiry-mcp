@@ -205,15 +205,22 @@ def test_console_personas_receipt_url_and_inbound_sms_webhook():
     from urllib.parse import urlencode
     from voice_inquiry_mcp.console import verify_twilio_signature
 
-    httpd, port = _start_server(
-        twilio_auth_token="test-twilio-token",
-        require_webhook_signature=True,
-    )
+    httpd, port = _start_server(twilio_auth_token="test-twilio-token")
     try:
         # Personas endpoint
         status, _, raw = _request(port, "GET", "/api/personas")
         assert status == 200
         assert {p["id"] for p in json.loads(raw)["personas"]} >= {"personal", "business"}
+
+        # Reject path traversal, absolute paths, and unknown persona IDs via API
+        for bad_persona in ("../../etc/passwd", "/etc/passwd", "unknown_persona"):
+            status, _, _ = _request(
+                port,
+                "POST",
+                "/api/calls/start",
+                {"item": "USB-C Dock", "persona": bad_persona, "scenario": "confirmed"},
+            )
+            assert status == 400
 
         # Start call with business persona and check web receipt endpoint
         status, _, raw = _request(
@@ -283,3 +290,42 @@ def test_console_personas_receipt_url_and_inbound_sms_webhook():
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_console_webhook_fails_closed_without_auth_token():
+    from urllib.parse import urlencode
+
+    params = {"From": "+15550101", "To": "+15550100", "Body": "Hello"}
+    form_bytes = urlencode(params).encode("utf-8")
+
+    # Default server without twilio_auth_token MUST reject with 503.
+    httpd, port = _start_server()
+    try:
+        status, _, _ = _request(
+            port,
+            "POST",
+            "/webhooks/twilio/sms",
+            body=form_bytes,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        assert status == 503
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+    # Explicit dev/test override allows unsigned webhook.
+    httpd2, port2 = _start_server(allow_unsigned_webhooks=True)
+    try:
+        status, headers, raw = _request(
+            port2,
+            "POST",
+            "/webhooks/twilio/sms",
+            body=form_bytes,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        assert status == 200
+        assert "application/xml" in headers.get("Content-Type", "")
+        assert b"<Response><Message>" in raw
+    finally:
+        httpd2.shutdown()
+        httpd2.server_close()

@@ -89,14 +89,26 @@ def _from_dict(data: dict[str, Any], *, fallback_id: str = "custom") -> PersonaP
     )
 
 
-def load_persona(persona: str | Path | dict[str, Any] = "personal") -> PersonaProfile:
-    """Load a built-in persona (`personal`/`business`), custom JSON file, or dict."""
+def load_persona(
+    persona: str | Path | dict[str, Any] = "personal",
+    *,
+    allow_custom_paths: bool = False,
+    allowed_dir: Path | None = None,
+) -> PersonaProfile:
+    """Load a built-in persona (`personal`/`business`), custom JSON file, or dict.
+
+    When called from remote API/MCP surfaces, keep `allow_custom_paths=False`
+    (the default) so only built-in persona IDs are accepted unless an explicit
+    `allowed_dir` is configured. Custom file paths are always contained via
+    `resolve()` + `is_relative_to(allowed_dir)` and require a `.json` suffix.
+    """
     if isinstance(persona, dict):
         return _from_dict(persona, fallback_id="custom")
 
     if isinstance(persona, Path):
-        raw = json.loads(persona.read_text(encoding="utf-8"))
-        return _from_dict(raw, fallback_id=persona.stem)
+        if not allow_custom_paths and allowed_dir is None:
+            raise ValueError("Custom persona file paths are disabled in this context.")
+        return _load_custom_persona_file(persona, allowed_dir=allowed_dir)
 
     raw_str = str(persona or "personal").strip()
     lower = raw_str.lower()
@@ -105,16 +117,38 @@ def load_persona(persona: str | Path | dict[str, Any] = "personal") -> PersonaPr
         data = json.loads(pack_dir.joinpath(f"{lower}.json").read_text(encoding="utf-8"))
         return _from_dict(data, fallback_id=lower)
 
-    candidate = Path(raw_str)
-    if candidate.suffix.lower() == ".json" or candidate.exists():
-        if not candidate.is_file():
-            raise FileNotFoundError(f"Custom persona JSON not found: {raw_str}")
-        data = json.loads(candidate.read_text(encoding="utf-8"))
-        return _from_dict(data, fallback_id=candidate.stem)
+    if allow_custom_paths or allowed_dir is not None:
+        return _load_custom_persona_file(Path(raw_str), allowed_dir=allowed_dir)
 
     raise ValueError(
-        f"Unknown persona '{raw_str}'. Use one of {list(BUILTIN_PERSONAS)} or a path to a JSON file."
+        f"Unknown persona '{raw_str}'. Allowed built-in personas: {list(BUILTIN_PERSONAS)}."
     )
+
+
+def _load_custom_persona_file(
+    candidate: Path,
+    *,
+    allowed_dir: Path | None = None,
+) -> PersonaProfile:
+    if ".." in candidate.parts:
+        raise ValueError("Persona path must not contain parent-directory traversal ('..').")
+    if candidate.suffix.lower() != ".json":
+        raise ValueError("Custom persona file must have a '.json' suffix.")
+
+    if allowed_dir is not None:
+        base = allowed_dir.resolve()
+        target = (candidate if candidate.is_absolute() else base / candidate).resolve()
+        if not target.is_relative_to(base):
+            raise ValueError(
+                f"Persona path escapes allowed directory '{base}'."
+            )
+    else:
+        target = candidate.resolve()
+
+    if not target.is_file():
+        raise FileNotFoundError(f"Custom persona JSON not found: {target.name}")
+    data = json.loads(target.read_text(encoding="utf-8"))
+    return _from_dict(data, fallback_id=target.stem)
 
 
 def list_personas() -> list[dict[str, Any]]:

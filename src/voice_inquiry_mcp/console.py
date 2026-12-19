@@ -132,13 +132,15 @@ def create_console_server(
     *,
     bearer_token: str | None = None,
     twilio_auth_token: str | None = None,
-    require_webhook_signature: bool = False,
+    allow_unsigned_webhooks: bool = False,
     registry: CallRegistry | None = None,
 ) -> ThreadingHTTPServer:
     """Create the lightweight operator console HTTP server.
 
     Binds to `127.0.0.1` by default and refuses unauthenticated binding on
-    non-loopback interfaces.
+    non-loopback interfaces. Inbound Twilio SMS webhooks fail closed unless
+    `twilio_auth_token` is configured (or `allow_unsigned_webhooks=True` is
+    explicitly set for local dev/testing).
     """
     call_registry = registry or CallRegistry()
     expected = bearer_token.strip() if bearer_token else None
@@ -304,14 +306,18 @@ def create_console_server(
                     return
                 params = {str(k): str(v) for k, v in parsed_json.items()}
 
-            if require_webhook_signature or webhook_token:
+            if not allow_unsigned_webhooks:
+                if not webhook_token:
+                    self._send_json(
+                        503,
+                        {"error": "Inbound SMS webhook signature verification is not configured."},
+                    )
+                    return
                 sig = self.headers.get("X-Twilio-Signature", "")
                 req_host = self.headers.get("Host", f"{host}:{port}")
                 scheme = self.headers.get("X-Forwarded-Proto", "http")
                 full_url = f"{scheme}://{req_host}{self.path}"
-                if not webhook_token or not verify_twilio_signature(
-                    full_url, params, sig, webhook_token
-                ):
+                if not verify_twilio_signature(full_url, params, sig, webhook_token):
                     self._send_json(403, {"error": "Invalid Twilio webhook signature."})
                     return
 
@@ -356,7 +362,7 @@ def create_console_server(
                         max_len=20,
                     )
                     persona_name = _clean_text(body.get("persona") or "personal", field="persona", max_len=40)
-                    persona_profile = load_persona(persona_name)
+                    persona_profile = load_persona(persona_name, allow_custom_paths=False)
                     scenario = _clean_text(body.get("scenario") or "confirmed", field="scenario", max_len=20).lower()
                     if scenario not in _ALLOWED_SCENARIOS:
                         raise ValueError(
