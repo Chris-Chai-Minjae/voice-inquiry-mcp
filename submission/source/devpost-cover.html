@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cover</title>
+<link rel="stylesheet" href="gallery.css">
+<style>
+  .frame { padding: 64px 72px; flex-direction: row; align-items: center; gap: 56px; }
+  .left { flex: 1; display: flex; flex-direction: column; height: 100%; }
+  .meta { color: var(--ink-3); font-size: 17px; }
+  .headline {
+    margin: auto 0 0;
+    font-family: var(--display);
+    font-size: 68px;
+    line-height: 1.04;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+  }
+  .headline .quiet { color: var(--ink-2); }
+  .name { margin: 28px 0 auto; font-family: var(--mono); font-size: 24px; color: var(--ink-2); }
+  .langs { font-size: 17px; color: var(--ink-3); }
+  .right { width: 440px; transform: rotate(-1deg); }
+</style>
+</head>
+<body>
+<div class="frame">
+  <div class="left">
+    <div class="meta">Open source, MIT</div>
+    <p class="headline">Calls the store.<br><span class="quiet">Reports only what the clerk said.</span></p>
+    <div class="name">voice-inquiry-mcp</div>
+    <div class="langs">English · 한국어 · 日本語 &nbsp;·&nbsp; Twilio Elastic SIP + LiveKit Cloud</div>
+  </div>
+  <div class="right slip-wrap">
+    <article class="slip">
+      <header class="slip-head"><span class="t">Call receipt</span><span class="id">call_21e7361f</span></header>
+      <dl class="slip-rows">
+        <div><dt>Store</dt><dd>Demo Flagship Store</dd></div>
+        <div><dt>Item</dt><dd>Trail Running Shoes (Size 10)</dd></div>
+        <div><dt>Menu</dt><dd><span class="key">1</span><span class="arrow">→</span><span class="key">2</span></dd></div>
+        <div><dt>Hold</dt><dd>2.0 s, agent silent</dd></div>
+      </dl>
+      <blockquote class="slip-quote"><span class="who">Clerk</span>“Yes, we have Trail Running Shoes (Size 10) in stock and ready for pickup today.”</blockquote>
+      <footer class="slip-foot"><span class="status ok">Confirmed</span><span class="conf">90%</span><span class="bye">Goodbye played</span></footer>
+    </article>
+  </div>
+</div>
+</body>
+</html>

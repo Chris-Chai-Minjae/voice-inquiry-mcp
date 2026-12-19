@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Judge guide</title>
+<link rel="stylesheet" href="gallery.css">
+<style>
+  .titlerow { display: flex; align-items: center; gap: 16px; margin-top: 40px; }
+  .titlerow h1 { margin: 0; }
+  .steps { display: grid; grid-template-columns: 1.15fr 1.2fr 1fr; gap: 20px; }
+  .step { padding: 20px 24px; }
+  .step .n { font-size: 15px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .step b { display: block; margin-top: 8px; font-size: 19px; font-weight: 600; }
+  .step p { margin: 8px 0 0; color: var(--ink-2); font-size: 15px; }
+  .num { font-family: var(--mono); font-size: 17px; }
+  .menu { margin-top: 12px; display: grid; gap: 8px; font-size: 15px; }
+  .menu div { display: flex; align-items: center; gap: 10px; }
+  .menu .key { font-size: 14px; }
+
+  .try-h { margin: 32px 0 12px; font-size: 15px; font-weight: 500; color: var(--ink-3); }
+  .tries { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+  .try { padding: 18px 24px; border-radius: 12px; background: var(--raised); }
+  .try b { font-size: 17px; font-weight: 600; }
+  .try .q { display: block; margin-top: 6px; font-size: 15px; }
+  .try p { margin: 10px 0 0; font-size: 14px; color: var(--ink-2); }
+  .limits { margin-top: 24px; color: var(--ink-3); font-size: 14px; }
+  .limits .placeholder { font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="frame">
+  <div class="frame-head"><span class="name">voice-inquiry-mcp</span><span>For judges</span></div>
+  <div class="titlerow"><h1>Test it in 60 seconds</h1><span class="status soon">Line opens soon</span></div>
+  <p class="sub">Dial in and play the store clerk. The AI plays the customer, asks about an item, and reads its result back at the end.</p>
+  <div class="body">
+    <div class="steps">
+      <div class="step card"><span class="n">1</span><b>Call the test line</b><p><span class="num placeholder">&lt;JUDGE_TEST_NUMBER&gt;</span></p><p>From any phone.</p></div>
+      <div class="step card"><span class="n">2</span><b>Pick a language</b>
+        <div class="menu"><div><span class="key">1</span>English</div><div><span class="key">2</span>한국어</div><div><span class="key">3</span>日本語</div></div>
+      </div>
+      <div class="step card"><span class="n">3</span><b>Answer as the clerk</b><p>The AI asks if an item is in stock. Reply the way a real clerk would.</p></div>
+    </div>
+    <p class="try-h">Then try one of these</p>
+    <div class="tries">
+      <div class="try"><b>Hedge</b><span class="q">“Maybe next week, I’m not sure.”</span><p>It should report uncertain, with your words.</p></div>
+      <div class="try"><b>Put it on hold</b><span class="q">“Please hold.”</span><p>It should go quiet and wait for you.</p></div>
+      <div class="try"><b>Say goodbye early</b><span class="q">“Thanks, bye.”</span><p>It should finish its own thank-you first.</p></div>
+    </div>
+    <p class="limits">Calls are capped per call and per day · English, Korean and Japanese only</p>
+  </div>
+</div>
+</body>
+</html>

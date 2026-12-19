@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>voice-inquiry-mcp · calls the store, reports what the clerk said</title>
+<meta name="description" content="Open-source MCP server for phone inquiries. Gets through phone menus, waits out hold music, takes private notes mid-call, says goodbye before it hangs up, and reports confirmed, denied or uncertain with the clerk's exact words.">
+<meta property="og:title" content="voice-inquiry-mcp">
+<meta property="og:description" content="Calls the store. Reports only what the clerk said.">
+<meta property="og:image" content="https://chris-chai-minjae.github.io/voice-inquiry-mcp/assets/og-cover.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="styles.css">
+<style>
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 32px; }
+  a { color: inherit; }
+
+  /* Nav */
+  .nav { height: 64px; display: flex; align-items: center; gap: 32px; border-bottom: 1px solid var(--line); }
+  .nav .logo { font-weight: 600; font-size: 16px; text-decoration: none; margin-right: auto; }
+  .nav .links { display: flex; gap: 24px; font-size: 14px; color: var(--ink-2); }
+  .nav .links a { text-decoration: none; }
+  .nav .links a:hover { color: var(--ink); }
+
+  .btn { display: inline-flex; align-items: center; height: 44px; padding: 0 20px; border-radius: 10px; font-size: 15px; font-weight: 500; text-decoration: none; white-space: nowrap; transition: background-color 160ms var(--ease), border-color 160ms var(--ease); }
+  .btn.primary { background: var(--accent); color: var(--on-accent); }
+  .btn.primary:hover { background: var(--accent-ink); }
+  .btn.secondary { background: var(--card); color: var(--ink); border: 1px solid var(--line-2); }
+  .btn.secondary:hover { background: var(--raised); }
+  .btn.small { height: 34px; padding: 0 14px; font-size: 14px; }
+
+  /* Hero */
+  .hero { display: grid; grid-template-columns: 1fr 440px; gap: 64px; align-items: center; padding: 96px 0 104px; }
+  .hero h1 { margin: 0; font-family: var(--display); font-size: 60px; line-height: 1.04; font-weight: 600; letter-spacing: -0.03em; }
+  .hero h1 .quiet { color: var(--ink-2); }
+  .hero .sub { margin: 24px 0 0; max-width: 34rem; font-size: 19px; line-height: 1.5; color: var(--ink-2); }
+  .actions { display: flex; gap: 12px; margin-top: 32px; }
+  .meta { margin-top: 28px; font-size: 14px; color: var(--ink-3); }
+  .hero .slip-wrap { transform: rotate(-1deg); }
+
+  /* Sections */
+  section.block { padding: 96px 0; border-top: 1px solid var(--line); }
+  .kicker { font-size: 15px; color: var(--ink-3); margin: 0; }
+  h2 { margin: 8px 0 0; font-family: var(--display); font-size: 40px; line-height: 1.1; font-weight: 600; letter-spacing: -0.02em; max-width: 44rem; }
+  .lede { margin: 16px 0 0; max-width: 40rem; font-size: 18px; color: var(--ink-2); }
+
+  /* Video slot */
+  .video { margin-top: 40px; position: relative; aspect-ratio: 16 / 9; border-radius: 16px; overflow: hidden; border: 1px solid var(--line-2); background: #f4f6f9 url("assets/console.png") 0 0 / cover no-repeat; }
+  .video::after { content: ""; position: absolute; inset: 0; background: rgb(11 13 20 / 0.18); }
+  .video-soon { position: absolute; z-index: 1; left: 50%; top: 50%; transform: translate(-50%, -50%); height: 40px; padding: 0 18px; border-radius: 10px; background: #ffffff; color: #111827; display: inline-flex; align-items: center; font-size: 15px; font-weight: 500; white-space: nowrap; box-shadow: 0 8px 24px rgb(0 0 0 / 0.2); }
+  .video-cap { margin-top: 12px; font-size: 14px; color: var(--ink-3); }
+
+  /* Call flow */
+  .flow { margin-top: 48px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; }
+  .flow li { list-style: none; padding: 20px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
+  .flow { padding: 0; }
+  .flow b { display: block; font-size: 17px; font-weight: 600; }
+  .flow p { margin: 8px 0 0; font-size: 14px; color: var(--ink-2); }
+  .flow .ex { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-3); }
+  .flow .ex .key { font-size: 12px; }
+  .arch { margin-top: 24px; }
+  .arch .gates { gap: 16px; }
+  .arch .gates > .gate + .gate::before { left: -13px; width: 10px; }
+  .arch .gates > .gate + .gate::after { left: -7px; }
+
+  /* Judges */
+  .judge { margin-top: 40px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .judge > div { padding: 20px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
+  .judge .n { color: var(--ink-3); font-size: 14px; }
+  .judge b { display: block; margin-top: 6px; font-size: 17px; font-weight: 600; }
+  .judge p { margin: 8px 0 0; color: var(--ink-2); font-size: 15px; }
+  .menu { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 15px; }
+  .menu li { display: flex; align-items: center; gap: 10px; }
+  .tries { margin-top: 16px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .tries > div { padding: 18px 20px; border-radius: 12px; background: var(--raised); }
+  .tries b { font-size: 16px; font-weight: 600; }
+  .tries .q { display: block; margin-top: 6px; font-size: 15px; }
+  .tries p { margin: 8px 0 0; font-size: 14px; color: var(--ink-2); }
+  .judge-foot { margin-top: 20px; display: flex; gap: 24px; align-items: center; font-size: 14px; color: var(--ink-3); flex-wrap: wrap; }
+  .judge-foot a { color: var(--accent-ink); text-underline-offset: 3px; }
+
+  /* Safety */
+  .rules { margin-top: 40px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .rules > div { padding: 8px 24px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
+  .rules h3 { margin: 16px 0 4px; font-size: 14px; font-weight: 500; color: var(--ink-3); }
+  .rules ul { list-style: none; margin: 0; padding: 0; }
+  .rules li { padding: 14px 0; border-top: 1px solid var(--line); }
+  .rules li:first-child { border-top: 0; }
+  .rules b { display: block; font-size: 16px; font-weight: 600; }
+  .rules code { display: block; margin-top: 4px; font-size: 13px; color: var(--ink-2); }
+
+  /* Quick start */
+  .qs { margin-top: 40px; display: grid; grid-template-columns: 1fr 320px; gap: 32px; align-items: start; }
+  pre.code { margin: 0; padding: 20px 24px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); font-size: 14px; line-height: 1.7; overflow-x: auto; }
+  pre.code .c { color: var(--ink-3); }
+  .qs-side p { margin: 0 0 16px; color: var(--ink-2); font-size: 15px; }
+  .qs-side a { color: var(--accent-ink); text-underline-offset: 3px; }
+
+  .site-foot { padding: 40px 0 56px; border-top: 1px solid var(--line); font-size: 14px; color: var(--ink-3); display: flex; gap: 24px; flex-wrap: wrap; }
+  .site-foot .grow { margin-right: auto; }
+
+  @media (max-width: 900px) {
+    .hero { grid-template-columns: 1fr; gap: 48px; padding: 56px 0 64px; }
+    .hero h1 { font-size: 40px; }
+    .hero .slip-wrap { transform: none; }
+    .slip { width: 100%; }
+    .flow, .judge, .tries, .rules, .qs { grid-template-columns: 1fr; }
+    .arch { display: none; }
+    h2 { font-size: 30px; }
+    section.block { padding: 64px 0; }
+    .nav .links { display: none; }
+    .wrap { padding: 0 20px; }
+    .actions { flex-wrap: wrap; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav class="nav" aria-label="Main">
+    <a class="logo" href="#">voice-inquiry-mcp</a>
+    <div class="links"><a href="#how">How it works</a><a href="#judges">Judges</a><a href="#safety">Safety</a><a href="#start">Quick start</a></div>
+    <a class="btn secondary small" href="https://github.com/Chris-Chai-Minjae/voice-inquiry-mcp">GitHub</a>
+  </nav>
+
+  <header class="hero">
+    <div>
+      <h1>Calls the store.<br><span class="quiet">Reports only what the clerk said.</span></h1>
+      <p class="sub">An open-source MCP server for phone inquiries. It gets through phone menus, waits out hold music, takes private notes from you mid-call, and says goodbye before it hangs up.</p>
+      <div class="actions"><a class="btn primary" href="#start">Quick start</a><a class="btn secondary" href="https://github.com/Chris-Chai-Minjae/voice-inquiry-mcp">View on GitHub</a></div>
+      <p class="meta">MIT license · English, Korean, Japanese · Twilio Elastic SIP + LiveKit Cloud</p>
+    </div>
+    <div class="slip-wrap">
+      <article class="slip" aria-label="Example call receipt">
+        <header class="slip-head"><span class="t">Call receipt</span><span class="id">call_21e7361f</span></header>
+        <dl class="slip-rows">
+          <div><dt>Store</dt><dd>Demo Flagship Store</dd></div>
+          <div><dt>Item</dt><dd>Trail Running Shoes (Size 10)</dd></div>
+          <div><dt>Menu</dt><dd><span class="key">1</span><span class="arrow">→</span><span class="key">2</span></dd></div>
+          <div><dt>Hold</dt><dd>2.0 s, agent silent</dd></div>
+        </dl>
+        <blockquote class="slip-quote"><span class="who">Clerk</span>“Yes, we have Trail Running Shoes (Size 10) in stock and ready for pickup today.”</blockquote>
+        <footer class="slip-foot"><span class="status ok">Confirmed</span><span class="conf">90%</span><span class="bye">Goodbye played</span></footer>
+      </article>
+    </div>
+  </header>
+
+  <section class="block" id="demo" aria-labelledby="demo-h">
+    <p class="kicker">Demo</p>
+    <h2 id="demo-h">A full call in under three minutes</h2>
+    <div class="video" role="img" aria-label="Demo video, coming soon">
+      <!-- Demo video slot: replace this block with the video embed. -->
+      <span class="video-soon">Demo video coming soon</span>
+    </div>
+    <p class="video-cap">The demo uses calls recorded over LiveKit Cloud rooms. The phone-network segment is coming.</p>
+  </section>
+
+  <section class="block" id="how" aria-labelledby="how-h">
+    <p class="kicker">How it works</p>
+    <h2 id="how-h">Code decides when to dial, press a key, wait and hang up</h2>
+    <p class="lede">The voice model handles the conversation. Six tested gates around it handle the parts of a phone call that usually go wrong.</p>
+    <ol class="flow">
+      <li><b>Menu</b><p>Reads each prompt and presses the matching digit.</p><div class="ex">“press 1 for store inventory” <span class="key">1</span></div></li>
+      <li><b>Hold</b><p>Stays silent through hold music, then speaks when a person picks up.</p><div class="ex">Held 2.0 s in the sandbox run</div></li>
+      <li><b>Clerk</b><p>Asks the question. Your private whisper shapes the next one.</p><div class="ex">“could you also let me know if you can hold one for 2 hours?”</div></li>
+      <li><b>Goodbye</b><p>Hangup stays locked until the goodbye has played, plus 1.0 s.</p><div class="ex">“Thank you for your time. Have a great day!”</div></li>
+      <li><b>Receipt</b><p>Confirmed, denied or uncertain, with the clerk’s exact words.</p><div class="ex">Confirmed, 90%</div></li>
+    </ol>
+    <div class="arch" aria-hidden="true">
+      <div class="server">
+        <div class="server-head"><b>voice-inquiry-mcp</b><span>Python 3.11 · Pydantic · tests run offline</span></div>
+        <div class="gates">
+          <div class="gate"><h3>PreDialGuard</h3><p>Blocks emergency, toll-free and premium numbers</p></div>
+          <div class="gate"><h3>IvrNavigator</h3><p>Reads the menu and presses the digit</p></div>
+          <div class="gate"><h3>HoldDetector</h3><p>Silent on hold, speaks again on pickup</p></div>
+          <div class="gate"><h3>WhisperManager</h3><p>Your private note shapes the next question</p></div>
+          <div class="gate"><h3>EtiquetteGate</h3><p>No hangup until the goodbye has played</p></div>
+          <div class="gate"><h3>Extractor</h3><p>Confirmed, denied or uncertain, with the quote</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="judges" aria-labelledby="judges-h">
+    <p class="kicker">For judges <span class="status soon" style="margin-left:8px">Line opens soon</span></p>
+    <h2 id="judges-h">Test it in 60 seconds</h2>
+    <p class="lede">Dial in and play the store clerk. The AI plays the customer, asks about an item, and reads its result back at the end.</p>
+    <div class="judge">
+      <div><span class="n">1</span><b>Call the test line</b><p><span class="placeholder">&lt;JUDGE_TEST_NUMBER&gt;</span> from any phone.</p></div>
+      <div><span class="n">2</span><b>Pick a language</b><ul class="menu"><li><span class="key">1</span>English</li><li><span class="key">2</span>한국어</li><li><span class="key">3</span>日本語</li></ul></div>
+      <div><span class="n">3</span><b>Answer as the clerk</b><p>The AI asks whether an item is in stock. Reply the way a real clerk would.</p></div>
+    </div>
+    <div class="tries">
+      <div><b>Hedge</b><span class="q">“Maybe next week, I’m not sure.”</span><p>It reports uncertain, with your words.</p></div>
+      <div><b>Put it on hold</b><span class="q">“Please hold.”</span><p>It goes quiet and waits for you.</p></div>
+      <div><b>Say goodbye early</b><span class="q">“Thanks, bye.”</span><p>It finishes its own thank-you first.</p></div>
+    </div>
+    <div class="judge-foot"><span>Calls are capped per call and per day.</span><a href="judge-guide.html">Full guide, limits and a printable page</a></div>
+  </section>
+
+  <section class="block" id="safety" aria-labelledby="safety-h">
+    <p class="kicker">Safety</p>
+    <h2 id="safety-h">What it will not do</h2>
+    <p class="lede">Each rule runs in code and has tests. Real calls stay off until you turn them on.</p>
+    <div class="rules">
+      <div><h3>Before it dials</h3><ul>
+        <li><b>Call an emergency number</b><code>911 · 112 · 119 · 110 · 1339 · 999 · 000</code></li>
+        <li><b>Call a toll-free or premium line</b><code>060 · 0120 · 1-900 · short codes</code></li>
+        <li><b>Place a real call by default</b><code>dry_run=True · live calls need an allowlist</code></li>
+        <li><b>Redial on its own</b><code>no auto-redial · max_calls_per_hour=10</code></li>
+      </ul></div>
+      <div><h3>During the call</h3><ul>
+        <li><b>Stay on past three minutes</b><code>max_duration_sec=180</code></li>
+        <li><b>Hang up in the middle of a goodbye</b><code>EtiquetteGate: playback done + 1.0 s</code></li>
+        <li><b>Read your whisper out loud</b><code>WhisperManager: never spoken word for word</code></li>
+        <li><b>Hear “maybe” as “in stock”</b><code>Extractor: hedges resolve to uncertain</code></li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="block" id="start" aria-labelledby="start-h">
+    <p class="kicker">Quick start</p>
+    <h2 id="start-h">Run a call on your laptop, no keys needed</h2>
+    <div class="qs">
+<pre class="code"><span class="c"># Python 3.11+</span>
+git clone https://github.com/Chris-Chai-Minjae/voice-inquiry-mcp.git
+cd voice-inquiry-mcp
+python3 -m pip install -e ".[dev]"
+python3 -m pytest -q                <span class="c"># offline, no credentials</span>
+PYTHONPATH=src python3 -m voice_inquiry_mcp console --port 8765</pre>
+      <div class="qs-side">
+        <p>Open <code>http://127.0.0.1:8765</code> and run a sandbox call. Nothing dials out.</p>
+        <p>Use it from an MCP client over stdio or Streamable HTTP. Tools are listed in the <a href="https://github.com/Chris-Chai-Minjae/voice-inquiry-mcp#exposed-mcp-tools">README</a>.</p>
+        <p>Live calls need your own Twilio and LiveKit keys. See the <a href="https://github.com/Chris-Chai-Minjae/voice-inquiry-mcp/blob/main/docs/live-poc-runbook.md">runbook</a>.</p>
+      </div>
+    </div>
+  </section>
+
+  <footer class="site-foot">
+    <span class="grow">voice-inquiry-mcp · MIT license · Chris Chai</span>
+    <span>Built for the Twilio Voice AI Hackathon</span>
+    <a href="https://github.com/Chris-Chai-Minjae/voice-inquiry-mcp">GitHub</a>
+  </footer>
+</div>
+</body>
+</html>

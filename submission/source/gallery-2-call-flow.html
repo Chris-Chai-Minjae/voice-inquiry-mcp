@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Call flow</title>
+<link rel="stylesheet" href="gallery.css">
+<style>
+  .strip { display: grid; grid-template-columns: 1.25fr 1fr 1.35fr 1fr 1.05fr; gap: 16px; height: 100%; }
+  .step { display: flex; flex-direction: column; }
+  .step-head { display: flex; justify-content: space-between; align-items: baseline; height: 24px; }
+  .step-head b { font-size: 17px; font-weight: 600; }
+  .step-head time { font-family: var(--mono); font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .lane { margin-top: 12px; flex: 1; padding: 16px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; }
+  .lane.hold { background: var(--raised); border-color: transparent; }
+  .line { font-size: 14px; line-height: 1.4; }
+  .line .who { display: block; font-size: 12px; color: var(--ink-3); margin-bottom: 2px; }
+  .line.sys { font-family: var(--mono); font-size: 13px; color: var(--ink-2); }
+  .press { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
+  .press .key { font-size: 14px; }
+  .note { margin-top: auto; font-size: 13px; color: var(--ink-2); padding-top: 12px; border-top: 1px solid var(--line); }
+  .note b { color: var(--ink); font-weight: 600; }
+  .note b.unlock { color: var(--accent-ink); }
+  .quote { font-size: 15px; line-height: 1.4; }
+  .axis { position: relative; height: 32px; margin-top: 20px; border-top: 1px solid var(--line-2); }
+  .axis span { position: absolute; top: 8px; transform: translateX(-50%); font-family: var(--mono); font-size: 12px; color: var(--ink-3); }
+  .axis span::before { content: ""; position: absolute; left: 50%; top: -12px; height: 6px; border-left: 1px solid var(--line-2); }
+  .body { display: flex; flex-direction: column; }
+  .strip { flex: 1; height: auto; }
+</style>
+</head>
+<body>
+<div class="frame">
+  <div class="frame-head"><span class="name">voice-inquiry-mcp</span><span>Sandbox trace, en-US, 10.1 s</span></div>
+  <h1>One call, from phone menu to receipt</h1>
+  <p class="sub">The same flow ran end to end over LiveKit Cloud in English, Korean and Japanese.</p>
+  <div class="body">
+    <div class="strip">
+      <section class="step">
+        <div class="step-head"><b>Menu</b><time>0.5–2.4 s</time></div>
+        <div class="lane">
+          <p class="line"><span class="who">Store menu</span>“Press 1 for store inventory, press 2 for hours.”</p>
+          <div class="press"><span class="key">1</span>matched “store inventory”</div>
+          <p class="line"><span class="who">Store menu</span>“For flagship floor stock press 2, for returns press 9.”</p>
+          <div class="press"><span class="key">2</span>matched “flagship floor stock”</div>
+        </div>
+      </section>
+      <section class="step">
+        <div class="step-head"><b>Hold</b><time>3.5–5.5 s</time></div>
+        <div class="lane hold">
+          <p class="line"><span class="who">Store menu</span>“Please hold while we transfer your call to a store associate.”</p>
+          <p class="line sys">[hold music]</p>
+          <p class="note"><b>Agent stays silent</b><br>Resumes when a person speaks. Held 2.0 s.</p>
+        </div>
+      </section>
+      <section class="step">
+        <div class="step-head"><b>Clerk</b><time>5.5–8.1 s</time></div>
+        <div class="lane">
+          <p class="line"><span class="who">Clerk</span>“Hello, how can I help you today?”</p>
+          <p class="line"><span class="who">Agent</span>“Hi, could you check if you have Trail Running Shoes (Size 10) in stock right now?”</p>
+          <p class="line"><span class="who">Agent, after your whisper</span>“Got it — could you also let me know if you can hold one for 2 hours?”</p>
+        </div>
+      </section>
+      <section class="step">
+        <div class="step-head"><b>Goodbye</b><time>9.1 s</time></div>
+        <div class="lane">
+          <p class="line"><span class="who">Agent</span>“Thank you for your time. Have a great day!”</p>
+          <p class="note"><b class="unlock">Hangup unlocks</b><br>after the goodbye finishes playing, plus 1.0 s.</p>
+        </div>
+      </section>
+      <section class="step">
+        <div class="step-head"><b>Receipt</b><time>10.1 s</time></div>
+        <div class="lane">
+          <span class="status ok" style="align-self:flex-start">Confirmed, 90%</span>
+          <p class="line quote"><span class="who">Clerk’s exact words</span>“Yes, we have Trail Running Shoes (Size 10) in stock and ready for pickup today.”</p>
+          <p class="note">Menu path 1 → 2<br>Goodbye verified</p>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+</body>
+</html>

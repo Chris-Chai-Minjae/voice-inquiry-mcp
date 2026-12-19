@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Architecture</title>
+<link rel="stylesheet" href="gallery.css">
+<style>
+  .frame h1 { max-width: none; font-size: 41px; }
+</style>
+</head>
+<body>
+<div class="frame">
+  <div class="frame-head"><span class="name">voice-inquiry-mcp</span><span>How it works</span></div>
+  <h1>Code decides when to dial, press a key, wait and hang up</h1>
+  <p class="sub">The voice model handles the conversation. Six tested gates around it handle the parts of a phone call that go wrong.</p>
+  <div class="body">
+    <div class="client"><b>Any MCP client</b><span>stdio · Streamable HTTP /mcp</span></div>
+    <div class="down"><svg width="10" height="20" viewBox="0 0 10 20" aria-hidden="true"><path d="M5 0v17" stroke="currentColor"/><path d="M1 13l4 5 4-5" fill="none" stroke="currentColor"/></svg></div>
+    <div class="server">
+      <div class="server-head"><b>voice-inquiry-mcp</b><span>Python 3.11 · Pydantic · tests run offline</span></div>
+      <div class="gates">
+        <div class="gate"><h3>PreDialGuard</h3><p>Blocks emergency, toll-free and premium numbers</p></div>
+        <div class="gate"><h3>IvrNavigator</h3><p>Reads the menu and presses the digit</p></div>
+        <div class="gate"><h3>HoldDetector</h3><p>Silent on hold, speaks again on pickup</p></div>
+        <div class="gate"><h3>WhisperManager</h3><p>Your private note shapes the next question</p></div>
+        <div class="gate"><h3>EtiquetteGate</h3><p>No hangup until the goodbye has played</p></div>
+        <div class="gate"><h3>Extractor</h3><p>Confirmed, denied or uncertain, with the quote</p></div>
+      </div>
+    </div>
+    <div class="down"><svg width="10" height="20" viewBox="0 0 10 20" aria-hidden="true"><path d="M5 0v17" stroke="currentColor"/><path d="M1 13l4 5 4-5" fill="none" stroke="currentColor"/></svg></div>
+    <div class="transports">
+      <div class="tr"><div class="tr-top"><b>LiveKit Cloud rooms</b><span class="status ok">Verified</span></div><p>3 calls, en-US, ko-KR and ja-JP, against a mock store</p></div>
+      <div class="tr soon"><div class="tr-top"><b>Twilio Elastic SIP</b><span class="status soon">Coming</span></div><p>Real phone network. Trunk and runbook are in the repo</p></div>
+      <div class="tr"><div class="tr-top"><b>Offline sandbox</b><span class="status soon" style="visibility:hidden">x</span></div><p>Mock store menu, hold and clerk. No keys needed</p></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

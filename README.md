@@ -1,12 +1,39 @@
 # voice-inquiry-mcp
 
-Open-source multilingual phone inquiry MCP server (Twilio Elastic SIP + LiveKit)
-with IVR DTMF navigation, code-level etiquette gates, pre-dial safety guards,
-and anti-hallucination evidence JSON.
+**Calls the store for you and reports only what the clerk said.**
 
-> **Twilio Voice AI Hackathon — Track 1**
-> Runs fully offline out of the box with zero paid credentials via the built-in
-> mock store IVR sandbox simulator.
+An open-source MCP server for phone inquiries. It presses through phone menus,
+waits out hold music, takes private notes from you mid-call, says goodbye before
+it hangs up, and returns confirmed, denied or uncertain with the clerk's exact
+words. Built on Twilio Elastic SIP Trunking and LiveKit Cloud, in English,
+Korean and Japanese. MIT license.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/assets/architecture-dark.png">
+  <img alt="An MCP client calls voice-inquiry-mcp. Six gates run in order: PreDialGuard, IvrNavigator, HoldDetector, WhisperManager, EtiquetteGate and Extractor. Transports: LiveKit Cloud rooms (verified), Twilio Elastic SIP (coming) and an offline sandbox." src="site/assets/architecture-light.png">
+</picture>
+
+## Quick start, no keys needed
+
+```bash
+git clone https://github.com/Chris-Chai-Minjae/voice-inquiry-mcp.git
+cd voice-inquiry-mcp
+python3 -m pip install -e ".[dev]"
+python3 -m pytest -q                # offline, no credentials
+PYTHONPATH=src python3 -m voice_inquiry_mcp console --port 8765
+```
+
+Open `http://127.0.0.1:8765` and run a sandbox call. Nothing dials out.
+
+## For judges
+
+Twilio Voice AI Hackathon, Track 1. Dial `<JUDGE_TEST_NUMBER>` (listed in the
+Devpost submission) and play the store clerk. The AI plays the customer and
+reads its result back in one sentence. Guide:
+[Test it in 60 seconds](https://chris-chai-minjae.github.io/voice-inquiry-mcp/judge-guide.html)
+([one-page PDF](submission/judge-guide.pdf)). The judge line and the
+phone-network (PSTN) path are coming. Project page:
+[chris-chai-minjae.github.io/voice-inquiry-mcp](https://chris-chai-minjae.github.io/voice-inquiry-mcp/).
 
 ## Architecture
 
