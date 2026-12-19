@@ -28,13 +28,91 @@ _RETRY_PROMPT_MARKERS = (
     "もう一度",
 )
 
-_DIGIT_OPTION_RE = re.compile(
-    r"(?:press\s+([0-9*#])\s+(?:for|to)\s+([^.,;]+))|"
-    r"(?:for\s+([^.,;]+?)\s+press\s+([0-9*#]))|"
-    r"([^.,;\n]+?)\s*(?:은|는|이|가)?\s*([0-9*#])번|"
-    r"([^.,;\n]+?)\s*(?:は)\s*([0-9*#])番?",
+_CLAUSE_SPLIT_RE = re.compile(
+    r"[.,;!?\n]+|\s+(?:or)\s+|\s*(?:또는|혹은)\s*|"
+    r"\s*(?:または|もしくは|あるいは)\s*|(?<=番)\s*か\s*|\s+か\s+",
     re.IGNORECASE,
 )
+_EN_PRESS_FIRST_RE = re.compile(
+    r"press\s+([0-9*#])\s*(?:for|to)\s+(.+?)"
+    r"(?=\s+or\s+|\s*press\s+[0-9*#]|\s+[0-9*#]\s+(?:for|to)\s+|$)",
+    re.IGNORECASE,
+)
+_EN_PRESS_LAST_RE = re.compile(
+    r"(?:^|\s)for\s+(.+?)\s+press\s+([0-9*#])",
+    re.IGNORECASE,
+)
+_EN_BARE_FIRST_RE = re.compile(
+    r"(?:^|\s)([0-9*#])\s+(?:for|to)\s+(.+)",
+    re.IGNORECASE,
+)
+_KO_LABEL_FIRST_RE = re.compile(r"(.+?)\s*(?:은|는|이|가|을|를)?\s*([0-9*#])\s*번")
+_KO_DIGIT_FIRST_RE = re.compile(
+    r"([0-9*#])\s*번\s*(?:은|는|이|가|을|를)?\s*(.+?)(?=\s*[0-9*#]\s*번|$)"
+)
+_JA_LABEL_FIRST_RE = re.compile(r"(.+?)\s*(?:は)?\s*([0-9*#])\s*番")
+_JA_DIGIT_FIRST_RE = re.compile(
+    r"([0-9*#])\s*番\s*(?:は|を|が)?\s*(.+?)(?=\s*[0-9*#]\s*番|$)"
+)
+
+
+def _clean_label(label: str) -> str:
+    cleaned = re.sub(r"\s+", " ", label).strip(" \t\r\n-:—–、。,.")
+    cleaned = re.sub(
+        r"^(?:or|또는|혹은|または|もしくは|か)\s+",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    return cleaned.strip().lower()
+
+
+def _extract_options(prompt: str) -> list[tuple[str, str]]:
+    options: list[tuple[str, str]] = []
+    for clause in _CLAUSE_SPLIT_RE.split(prompt or ""):
+        text = clause.strip()
+        if not text:
+            continue
+        found: list[tuple[str, str]] = []
+        if "번" in text:
+            if re.match(r"^[0-9*#]\s*번", text):
+                found = [
+                    (m.group(1), _clean_label(m.group(2)))
+                    for m in _KO_DIGIT_FIRST_RE.finditer(text)
+                ]
+            else:
+                found = [
+                    (m.group(2), _clean_label(m.group(1)))
+                    for m in _KO_LABEL_FIRST_RE.finditer(text)
+                ]
+        elif "番" in text:
+            if re.match(r"^[0-9*#]\s*番", text):
+                found = [
+                    (m.group(1), _clean_label(m.group(2)))
+                    for m in _JA_DIGIT_FIRST_RE.finditer(text)
+                ]
+            else:
+                found = [
+                    (m.group(2), _clean_label(m.group(1)))
+                    for m in _JA_LABEL_FIRST_RE.finditer(text)
+                ]
+        else:
+            found = [
+                (m.group(1), _clean_label(m.group(2)))
+                for m in _EN_PRESS_FIRST_RE.finditer(text)
+            ]
+            if not found and "press" in text.lower():
+                found = [
+                    (m.group(2), _clean_label(m.group(1)))
+                    for m in _EN_PRESS_LAST_RE.finditer(text)
+                ]
+            if not found and "press" not in text.lower():
+                found = [
+                    (m.group(1), _clean_label(m.group(2)))
+                    for m in _EN_BARE_FIRST_RE.finditer(text)
+                ]
+        options.extend(found)
+    return options
 
 
 @dataclass(frozen=True)
@@ -67,16 +145,7 @@ class IvrNavigator:
         return any(marker in lower for marker in _RETRY_PROMPT_MARKERS)
 
     def _infer_digit(self, prompt: str) -> tuple[str | None, str]:
-        options: list[tuple[str, str]] = []
-        for match in _DIGIT_OPTION_RE.finditer(prompt or ""):
-            if match.group(1):
-                options.append((match.group(1), match.group(2).strip().lower()))
-            elif match.group(4):
-                options.append((match.group(4), match.group(3).strip().lower()))
-            elif match.group(6):
-                options.append((match.group(6), match.group(5).strip().lower()))
-            elif match.group(8):
-                options.append((match.group(8), match.group(7).strip().lower()))
+        options = _extract_options(prompt)
 
         for intent, keywords in _INTENT_KEYWORDS:
             for digit, label in options:

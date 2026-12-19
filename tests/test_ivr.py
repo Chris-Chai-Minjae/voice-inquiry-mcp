@@ -50,3 +50,46 @@ def test_press_to_phrasing_matches_product_staff_over_operator_fallback():
     )
     assert d.digit == "2"
     assert "product staff" in d.reason.lower()
+
+
+def test_unpunctuated_english_multi_option_prompt_does_not_capture_second_clause():
+    nav = IvrNavigator(mode=IvrMode.AUTO)
+    d = nav.next_step("Press 2 to hear hours or 1 to speak with staff")
+    assert d.digit == "1"
+    assert "speak with staff" in d.reason.lower()
+    assert "1 to speak" not in d.reason.lower()
+
+    nav2 = IvrNavigator(mode=IvrMode.AUTO)
+    d2 = nav2.next_step("Press 2 for store hours or press 1 for inventory")
+    assert d2.digit == "1"
+    assert "inventory" in d2.reason.lower()
+
+
+def test_unpunctuated_korean_multi_option_prompts():
+    nav = IvrNavigator(mode=IvrMode.AUTO)
+    d = nav.next_step("1번 재고 확인 2번 영업시간 안내")
+    assert d.digit == "1"
+    assert "재고 확인" in d.reason
+
+    nav2 = IvrNavigator(mode=IvrMode.AUTO)
+    d2 = nav2.next_step("영업시간 안내는 2번 또는 재고 확인은 1번")
+    assert d2.digit == "1"
+
+    nav3 = IvrNavigator(mode=IvrMode.AUTO)
+    d3 = nav3.next_step("영업시간 안내는 2번 상담원 연결은 0번")
+    assert d3.digit == "0"
+
+
+def test_unpunctuated_japanese_multi_option_prompts():
+    nav = IvrNavigator(mode=IvrMode.AUTO)
+    d = nav.next_step("1番 在庫確認 2番 営業時間")
+    assert d.digit == "1"
+    assert "在庫確認" in d.reason
+
+    nav2 = IvrNavigator(mode=IvrMode.AUTO)
+    d2 = nav2.next_step("営業時間は2番 在庫確認は1番")
+    assert d2.digit == "1"
+
+    nav3 = IvrNavigator(mode=IvrMode.AUTO)
+    d3 = nav3.next_step("営業時間は2番 担当者は0番")
+    assert d3.digit == "0"
