@@ -67,3 +67,21 @@ def test_remote_hangup_bypasses_wait():
     assert decision.allowed
     assert decision.bypassed_by_remote_hangup is True
     assert decision.wait_sec == 0.0
+
+    # Explicit remote_hangup=False must NOT remain sticky from an earlier bypass.
+    rechecked = gate.can_end_call(
+        last_agent_turn="もしもし",
+        playback_completed=False,
+        remote_hangup=False,
+    )
+    assert not rechecked.allowed
+
+
+def test_negated_farewell_is_rejected():
+    gate = EtiquetteGate(lang="en-US")
+    decision = gate.can_end_call(
+        last_agent_turn="Don't say thank you, I'm hanging up.",
+        playback_completed=True,
+    )
+    assert not decision.allowed
+    assert decision.state == EtiquetteState.IDLE

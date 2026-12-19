@@ -111,3 +111,51 @@ def test_twilio_livekit_adapter_dry_run_and_emergency_guard():
     dry = adapter.place_call("+1-555-0100", room_name="r2")
     assert dry["placed"] is False
     assert dry["dry_run"] is True
+
+
+def test_http_and_jsonrpc_input_hardening():
+    srv = VoiceInquiryMcpServer()
+    # Non-dict JSON-RPC payload and non-dict params return structured errors.
+    bad_payload = srv.handle_jsonrpc(["not", "an", "object"])
+    assert bad_payload["error"]["code"] == -32600
+    bad_params = srv.handle_jsonrpc({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": []})
+    assert bad_params["error"]["code"] == -32602
+
+    # Unknown call_id, invalid DTMF digit, and cancelled call_id rejected.
+    with pytest.raises(KeyError):
+        srv.call_tool("send_dtmf", {"call_id": "missing", "digit": "1"})
+    with pytest.raises(ValueError):
+        srv.call_tool("send_dtmf", {"call_id": "missing", "digit": "12#"})
+    with pytest.raises(KeyError):
+        srv.call_tool("whisper_to_call", {"call_id": "missing", "instruction": "hi"})
+
+    cid = srv.call_tool("call_and_inquire", {"target_number": "+1-555-0100", "item": "Hat"})["call_id"]
+    srv.call_tool("cancel_call", {"call_id": cid})
+    with pytest.raises(ValueError):
+        srv.call_tool("send_dtmf", {"call_id": cid, "digit": "1"})
+    with pytest.raises(ValueError):
+        srv.call_tool("whisper_to_call", {"call_id": cid, "instruction": "hi"})
+
+    # Non-loopback bind without bearer token is refused.
+    with pytest.raises(ValueError):
+        create_http_server(host="0.0.0.0", port=0, bearer_token=None)
+
+    # Invalid / oversized Content-Length rejected cleanly.
+    httpd = create_http_server(host="127.0.0.1", port=0, bearer_token=None)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        for header_val, expected_code in [("notanint", 400), ("-5", 400), ("999999999", 413)]:
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/mcp",
+                data=b"{}",
+                headers={"Content-Type": "application/json", "Content-Length": header_val},
+                method="POST",
+            )
+            with pytest.raises(urllib.error.HTTPError) as exc:
+                urllib.request.urlopen(req, timeout=5)
+            assert exc.value.code == expected_code
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

@@ -21,12 +21,28 @@ def load_safety_policies() -> dict[str, Any]:
     return json.loads(pack_dir.joinpath("policies.json").read_text(encoding="utf-8"))
 
 
-def normalize_phone_number(number: str) -> str:
-    """Strip formatting characters while preserving a leading `+`."""
+def _strip_dtmf_suffix(number: str) -> str:
+    """Return the dialable segment before any DTMF pause/extension marker (`#`, `*`)."""
     raw = (number or "").strip()
+    return re.split(r"[#*]", raw, maxsplit=1)[0]
+
+
+def normalize_phone_number(number: str) -> str:
+    """Strip formatting characters while preserving a leading `+` and stripping IDD exit codes."""
+    raw = _strip_dtmf_suffix(number)
     has_plus = raw.startswith("+")
     digits = re.sub(r"\D", "", raw)
-    return f"+{digits}" if has_plus and digits else digits
+    if not digits:
+        return ""
+    if has_plus:
+        return f"+{digits}"
+    # Strip common international exit codes (011, 00, 010 before known country codes).
+    for exit_code in ("011", "00"):
+        if digits.startswith(exit_code) and len(digits) > len(exit_code) + 2:
+            return f"+{digits[len(exit_code):]}"
+    if digits.startswith("010") and len(digits) > 5 and digits[3:5] in ("81", "82"):
+        return f"+{digits[3:]}"
+    return digits
 
 
 def _digits_only(number: str) -> str:
@@ -246,7 +262,16 @@ class PreDialGuard:
         emergency = set(self.policies.get("global_emergency_numbers", []))
         country_policy = self.policies.get("countries", {}).get(detected, {})
         emergency.update(country_policy.get("emergency_numbers", []))
-        if digits in emergency or national in emergency:
+        # Check full normalized digits, national digits, and stripped country-code tail
+        # (e.g. "+82-112" / "00-82-112" -> "112").
+        emergency_candidates = {digits, national}
+        if detected == "KR" and digits.startswith("82"):
+            emergency_candidates.add(digits[2:])
+        elif detected == "JP" and digits.startswith("81"):
+            emergency_candidates.add(digits[2:])
+        elif detected == "US" and digits.startswith("1"):
+            emergency_candidates.add(digits[1:])
+        if emergency_candidates & emergency:
             return SafetyCheckResult(
                 allowed=False,
                 normalized_number=norm,
@@ -272,15 +297,19 @@ class PreDialGuard:
                 dry_run=dry_run,
             )
 
-        # 3. Toll / toll-free / premium prefixes (e.g. 060, 0120, 1-900).
+        # 3. Toll / toll-free / premium prefixes (e.g. 060, 0120, 1-900, 1-800, 0800).
         blocked_prefixes = list(self.policies.get("global_blocked_prefixes", []))
         blocked_prefixes.extend(country_policy.get("blocked_prefixes", []))
         candidates = {digits, national}
-        # Handle +81-120... (trunk zero stripped in E.164).
+        # Handle +81-120... / +82-60... (trunk zero stripped in E.164).
         if digits.startswith("81") and len(digits) > 2:
-            candidates.add("0" + digits[2:])
+            tail = digits[2:]
+            candidates.add(tail)
+            candidates.add("0" + tail if not tail.startswith("0") else tail)
         if digits.startswith("82") and len(digits) > 2:
-            candidates.add("0" + digits[2:])
+            tail = digits[2:]
+            candidates.add(tail)
+            candidates.add("0" + tail if not tail.startswith("0") else tail)
 
         for prefix in blocked_prefixes:
             for cand in candidates:

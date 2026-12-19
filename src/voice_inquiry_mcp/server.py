@@ -17,6 +17,8 @@ from voice_inquiry_mcp.store import CallRegistry
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_INFO = {"name": "voice-inquiry-mcp", "version": "0.1.0"}
+MAX_HTTP_BODY_BYTES = 1_048_576  # 1 MiB
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
@@ -207,10 +209,24 @@ class VoiceInquiryMcpServer:
 
         raise ValueError(f"Unknown tool: {name}")
 
-    def handle_jsonrpc(self, payload: dict[str, Any]) -> dict[str, Any] | None:
+    def handle_jsonrpc(self, payload: Any) -> dict[str, Any] | None:
+        if not isinstance(payload, dict):
+            return {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32600, "message": "Invalid Request: expected JSON object."},
+            }
         method = payload.get("method")
         req_id = payload.get("id")
-        params = payload.get("params") or {}
+        params = payload.get("params")
+        if params is None:
+            params = {}
+        elif not isinstance(params, dict):
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": "Invalid params: expected JSON object."},
+            }
 
         # Notifications have no id and expect no response.
         if method == "notifications/initialized" and req_id is None:
@@ -284,6 +300,11 @@ def create_http_server(
     """Create a Streamable HTTP MCP server mounted at `/mcp` with optional Bearer auth."""
     server_impl = mcp_server or VoiceInquiryMcpServer()
     expected = bearer_token.strip() if bearer_token else None
+    if host not in _LOOPBACK_HOSTS and not expected:
+        raise ValueError(
+            f"Refusing to bind unauthenticated MCP HTTP server to non-loopback host '{host}'. "
+            "Set bearer_token or bind to 127.0.0.1 / localhost / ::1."
+        )
 
     class _Handler(BaseHTTPRequestHandler):
         def _send_json(self, status: int, body: dict[str, Any]) -> None:
@@ -310,7 +331,27 @@ def create_http_server(
                 if not hmac.compare_digest(provided, expected):
                     self._send_json(401, {"error": "Unauthorized"})
                     return
-            length = int(self.headers.get("Content-Length", "0"))
+            raw_len = self.headers.get("Content-Length", "0").strip()
+            try:
+                length = int(raw_len)
+            except ValueError:
+                self._send_json(
+                    400,
+                    {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Content-Length header."}},
+                )
+                return
+            if length < 0:
+                self._send_json(
+                    400,
+                    {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Negative Content-Length header."}},
+                )
+                return
+            if length > MAX_HTTP_BODY_BYTES:
+                self._send_json(
+                    413,
+                    {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": f"Payload too large (max {MAX_HTTP_BODY_BYTES} bytes)."}},
+                )
+                return
             raw = self.rfile.read(length)
             try:
                 payload = json.loads(raw.decode("utf-8"))

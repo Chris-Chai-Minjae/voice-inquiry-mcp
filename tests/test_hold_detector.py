@@ -31,3 +31,16 @@ def test_ko_and_ja_hold_and_pickup():
     ja = HoldDetector()
     assert ja.observe("そのままお待ちください。", timestamp_ms=100).suppress_speech is True
     assert ja.observe("もしもし、お待たせいたしました。", timestamp_ms=1200).resumed_now is True
+
+    ja_short = HoldDetector()
+    assert ja_short.observe("そのままお待ちください。", timestamp_ms=100).suppress_speech is True
+    assert ja_short.observe("はい お待たせしました", timestamp_ms=900).resumed_now is True
+
+
+def test_automated_system_prompt_does_not_resume_hold():
+    detector = HoldDetector()
+    assert detector.observe("Please hold.", timestamp_ms=100).suppress_speech is True
+    t = detector.observe("This is an automated system.", timestamp_ms=500)
+    assert t.state == HoldState.ON_HOLD
+    assert t.suppress_speech is True
+    assert t.resumed_now is False

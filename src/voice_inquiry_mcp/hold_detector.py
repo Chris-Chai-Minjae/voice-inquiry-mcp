@@ -31,7 +31,6 @@ _PICKUP_MARKERS = (
     "hello",
     "hi there",
     "how can i help",
-    "this is",
     "speaking",
     "yes, store",
     "여보세요",
@@ -41,8 +40,18 @@ _PICKUP_MARKERS = (
     "말씀하세요",
     "もしもし",
     "お待たせいたしました",
+    "お待たせしました",
     "はい、",
+    "はい ",
     "いらっしゃいませ",
+)
+
+_AUTOMATED_MARKERS = (
+    "automated system",
+    "automated menu",
+    "auto attendant",
+    "자동응답",
+    "自動音声",
 )
 
 
@@ -80,7 +89,8 @@ class HoldDetector:
         lower = raw.lower()
 
         detected_hold = is_music or any(marker in lower for marker in _HOLD_MARKERS)
-        detected_pickup = (not is_music) and any(
+        is_automated = any(marker in lower for marker in _AUTOMATED_MARKERS)
+        detected_pickup = (not is_music) and (not is_automated) and any(
             marker in lower for marker in _PICKUP_MARKERS
         )
 

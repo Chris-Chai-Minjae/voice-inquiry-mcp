@@ -21,6 +21,12 @@ def test_whisper_lifecycle_and_non_leak():
     assert "SECRET_BUDGET_CAP" not in sanitized
     assert "could you check price?" in sanitized
 
+    # Whitespace/newline normalized leak must also be stripped.
+    ws_leaked = "Note: SECRET_BUDGET_CAP:\n  under   $80 okay?"
+    ws_sanitized = mgr.sanitize_agent_utterance(ws_leaked, injected)
+    assert "SECRET_BUDGET_CAP" not in ws_sanitized
+    assert "okay?" in ws_sanitized
+
     consumed = mgr.consume_injected("call_1", timestamp_ms=300)
     assert len(consumed) == 1
     assert consumed[0].status == WhisperStatus.CONSUMED

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from voice_inquiry_mcp.models import InquiryStatus, IvrStep, SipDiagnostic, TranscriptTurn
 
-# Ambiguous patterns ALWAYS force status=uncertain (never confirmed).
+# Ambiguous / hedging patterns ALWAYS force status=uncertain (never confirmed).
 _UNCERTAIN_PATTERNS = (
     # English
     "maybe",
@@ -24,6 +25,16 @@ _UNCERTAIN_PATTERNS = (
     "main store has",
     "could be",
     "possibly",
+    "i think",
+    "we think",
+    "usually",
+    "normally",
+    "should be",
+    "believe so",
+    "can't confirm",
+    "cannot confirm",
+    "unable to confirm",
+    "hard to say",
     # Korean
     "아마",
     "있을 수도",
@@ -36,17 +47,27 @@ _UNCERTAIN_PATTERNS = (
     "나중에",
     "글쎄요",
     "불확실",
+    "보통",
+    "아닐 수도",
+    "같아요",
+    "듯해요",
+    "확실하지",
     # Japanese
     "確認してみます",
     "確認します",
     "かもしれません",
     "たぶん",
+    "おそらく",
+    "普段は",
+    "通常は",
     "分かりかねます",
     "わかりかねます",
     "聞こえにくい",
     "本店には",
     "別店舗",
     "折り返し",
+    "と思います",
+    "かと思います",
 )
 
 # Clear denial patterns.
@@ -57,6 +78,9 @@ _DENIED_PATTERNS = (
     "no stock",
     "don't have",
     "do not have",
+    "not in stock",
+    "no, it's not",
+    "no, it is not",
     "not available",
     "unavailable",
     "none left",
@@ -64,6 +88,7 @@ _DENIED_PATTERNS = (
     # Korean
     "품절",
     "없습니다",
+    "없어요",
     "재고 없",
     "매진",
     "단종",
@@ -75,6 +100,12 @@ _DENIED_PATTERNS = (
     "ありません",
     "取り扱いなし",
     "完売",
+)
+
+_NEGATION_RE = re.compile(
+    r"(?:\b(?:not|no|never|don't|doesn't|can't|cannot|won't|isn't|aren't|neither|without)\b|"
+    r"않|못|없|아니|ない|なく|ません|かねる)",
+    re.IGNORECASE,
 )
 
 # Clear confirmation patterns (only used when NO uncertain/denied marker is present).
@@ -174,13 +205,15 @@ def extract_evidence(
 
     lower = quote.lower()
 
-    # Check uncertainty FIRST so mixed answers like "품절인데 본점은 있음" or
-    # "Maybe next Tuesday" ALWAYS resolve to `uncertain`.
+    # Check uncertainty FIRST so mixed answers like "품절인데 본점은 있음",
+    # hedges like "I think we have it in stock", or negations near a
+    # confirmation phrase ALWAYS fail closed to `uncertain` (never `confirmed`).
     has_uncertain = any(p in lower for p in _UNCERTAIN_PATTERNS)
     has_denied = any(p in lower for p in _DENIED_PATTERNS)
     has_confirmed = any(p in lower for p in _CONFIRMED_PATTERNS)
+    has_negation = bool(_NEGATION_RE.search(quote))
 
-    if has_uncertain or (has_denied and has_confirmed):
+    if has_uncertain or (has_denied and has_confirmed) or (has_confirmed and has_negation):
         return ExtractionOutput(
             status=InquiryStatus.UNCERTAIN,
             confidence=0.45 if (has_denied or has_confirmed) else 0.35,

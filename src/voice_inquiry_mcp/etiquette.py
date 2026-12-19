@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from importlib import resources
 from typing import Any
@@ -10,6 +11,10 @@ from typing import Any
 from voice_inquiry_mcp.models import EtiquetteState
 
 VERIFIED_LANGUAGES = ("en-US", "ko-KR", "ja-JP")
+_NEGATED_FAREWELL_RE = re.compile(
+    r"(?:\bdon't\s+say\b|\bdo\s+not\s+say\b|\bno\s+thank\s+you\b|\bnot\s+thanking\b)",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -117,6 +122,8 @@ class EtiquetteGate:
     def _matches_farewell(self, text: str) -> bool:
         if not text or not text.strip():
             return False
+        if _NEGATED_FAREWELL_RE.search(text):
+            return False
         haystack = text if self.policy.case_sensitive else text.lower()
         for phrase in self.policy.required_farewell_phrases:
             needle = phrase if self.policy.case_sensitive else phrase.lower()
@@ -164,9 +171,13 @@ class EtiquetteGate:
         playback_completed: bool | None = None,
         remote_hangup: bool | None = None,
     ) -> HangupDecision:
-        """Check whether `end_call` / SIP `BYE` is permitted right now."""
-        if remote_hangup is True or self.remote_hangup:
-            self.remote_hangup = True
+        """Check whether `end_call` / SIP `BYE` is permitted right now.
+
+        Note: `wait_sec` in the returned decision is advisory and must be awaited
+        by the async telephony adapter before sending SIP BYE.
+        """
+        effective_remote_hangup = self.remote_hangup if remote_hangup is None else remote_hangup
+        if effective_remote_hangup:
             self.state = EtiquetteState.READY_TO_HANGUP
             return HangupDecision(
                 allowed=True,

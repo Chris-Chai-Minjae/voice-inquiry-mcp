@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from typing import Callable
 
@@ -89,13 +90,17 @@ class WhisperManager:
 
     @staticmethod
     def sanitize_agent_utterance(utterance: str, items: list[WhisperItem]) -> str:
-        """Guardrail ensuring raw whisper text is never spoken verbatim to the callee."""
+        """Guardrail ensuring raw whisper text is never spoken verbatim to the callee.
+
+        Handles case-insensitive and whitespace/newline-normalized exact matches.
+        Note: paraphrased leaks require LLM-level policy enforcement and are not
+        detected by this deterministic string guardrail.
+        """
         cleaned = utterance
         for item in items:
-            needle = item.instruction.strip()
-            if needle and needle.lower() in cleaned.lower():
-                idx = cleaned.lower().find(needle.lower())
-                while idx != -1:
-                    cleaned = (cleaned[:idx] + " " + cleaned[idx + len(needle):]).strip()
-                    idx = cleaned.lower().find(needle.lower())
+            tokens = item.instruction.split()
+            if not tokens:
+                continue
+            pattern = re.compile(r"\s+".join(re.escape(tok) for tok in tokens), re.IGNORECASE)
+            cleaned = pattern.sub(" ", cleaned)
         return " ".join(cleaned.split())

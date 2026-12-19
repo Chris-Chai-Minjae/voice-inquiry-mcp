@@ -17,10 +17,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-http = [
-  "starlette>=0.38",
-  "uvicorn>=0.30",
-]
 mcp = [
   "mcp>=1.0",
 ]
