@@ -93,3 +93,80 @@ def test_unpunctuated_japanese_multi_option_prompts():
     nav3 = IvrNavigator(mode=IvrMode.AUTO)
     d3 = nav3.next_step("営業時間は2番 担当者は0番")
     assert d3.digit == "0"
+
+
+def test_digit_first_greeting_prefix_is_ignored_for_ko_and_ja():
+    nav = IvrNavigator(mode=IvrMode.AUTO)
+    d = nav.next_step("안녕하세요 1번 재고 확인 2번 영업시간 안내")
+    assert d.digit == "1"
+    assert "재고 확인" in d.reason
+
+    nav2 = IvrNavigator(mode=IvrMode.AUTO)
+    d2 = nav2.next_step("안녕하세요 1번 영업시간 안내 2번 재고 확인")
+    assert d2.digit == "2"
+    assert "재고 확인" in d2.reason
+
+    nav3 = IvrNavigator(mode=IvrMode.AUTO)
+    d3 = nav3.next_step("こんにちは 1番 在庫確認 2番 営業時間")
+    assert d3.digit == "1"
+    assert "在庫確認" in d3.reason
+
+    nav4 = IvrNavigator(mode=IvrMode.AUTO)
+    d4 = nav4.next_step("こんにちは 1番 営業時間 2番 在庫確認")
+    assert d4.digit == "2"
+    assert "在庫確認" in d4.reason
+
+
+def test_adversarial_ivr_prompts_parse_under_time_budget():
+    import time
+
+    prompts = [
+        "a" * 5000 + " " * 2000 + "번",
+        "a" * 5000 + " " * 2000 + "番",
+        " " * 5000 + "1번 재고",
+        " " * 5000 + "1番 在庫",
+        "a" * 10000,
+    ]
+    for prompt in prompts:
+        started = time.perf_counter()
+        IvrNavigator(mode=IvrMode.AUTO).next_step(prompt)
+        elapsed = time.perf_counter() - started
+        assert elapsed < 0.05
+
+
+def test_multi_digit_menu_numbers_do_not_yield_single_digit():
+    for prompt in ("10번", "10番", "재고 확인은 10번", "在庫確認は10番"):
+        nav = IvrNavigator(mode=IvrMode.AUTO)
+        assert nav.next_step(prompt).digit is None
+
+
+def test_unpunctuated_english_cross_clause_prompts():
+    nav = IvrNavigator(mode=IvrMode.AUTO)
+    d = nav.next_step("Press 2 to hear hours 1 to speak with staff")
+    assert d.digit == "1"
+    assert "speak with staff" in d.reason.lower()
+
+    nav2 = IvrNavigator(mode=IvrMode.AUTO)
+    d2 = nav2.next_step("Press 2 to hear hours and 1 to speak with staff")
+    assert d2.digit == "1"
+    assert "speak with staff" in d2.reason.lower()
+
+    nav3 = IvrNavigator(mode=IvrMode.AUTO)
+    d3 = nav3.next_step("For store hours press 2 for returns press 9")
+    assert d3.digit == "2"
+    assert "store hours" in d3.reason.lower()
+    assert "returns" not in d3.reason.lower()
+
+
+def test_fullwidth_punctuation_splits_clauses():
+    nav = IvrNavigator(mode=IvrMode.AUTO)
+    d = nav.next_step("Press 2 to hear hours！1 to speak with staff")
+    assert d.digit == "1"
+
+    nav2 = IvrNavigator(mode=IvrMode.AUTO)
+    d2 = nav2.next_step("영업시간 안내는 2번；재고 확인은 1번")
+    assert d2.digit == "1"
+
+    nav3 = IvrNavigator(mode=IvrMode.AUTO)
+    d3 = nav3.next_step("在庫確認は1番。担当者は2番")
+    assert d3.digit == "1"

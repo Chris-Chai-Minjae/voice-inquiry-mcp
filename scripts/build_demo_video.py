@@ -726,6 +726,17 @@ def _render_caption(caption: str, badge: str, path: Path) -> Path:
     return path
 
 
+def _require_binaries() -> None:
+    missing = [name for name in ("ffmpeg", "ffprobe") if shutil.which(name) is None]
+    if missing:
+        raise SystemExit(f"Required binary not found in PATH: {', '.join(missing)}")
+
+
+def _concat_entry(path: Path) -> str:
+    escaped = str(path).replace("'", "'\\''")
+    return f"file '{escaped}'"
+
+
 def _ffprobe_duration(path: Path) -> float:
     out = subprocess.check_output(
         [
@@ -920,6 +931,7 @@ def build_video(
     *,
     pstn_clip: Path | None = None,
 ) -> Path:
+    _require_binaries()
     demo_dir = demo_dir.expanduser().resolve()
     out_mp4 = out_mp4.expanduser().resolve()
     work = work.expanduser().resolve()
@@ -1127,7 +1139,7 @@ def build_video(
         seg_files.append(_build_segment(idx, seg, work))
 
     concat_list = work / "concat.txt"
-    concat_list.write_text("\n".join(f"file '{p}'" for p in seg_files) + "\n", encoding="utf-8")
+    concat_list.write_text("\n".join(_concat_entry(p) for p in seg_files) + "\n", encoding="utf-8")
     subprocess.run(
         [
             "ffmpeg",
@@ -1219,14 +1231,20 @@ def main() -> None:
         help="Scratch folder for generated slides, audio, captions and segments.",
     )
     args = parser.parse_args()
+    _require_binaries()
     demo_dir = args.demo_dir.expanduser()
     out_mp4 = args.out.expanduser() if args.out else demo_dir / "voice-inquiry-mcp-demo-v2.mp4"
+    auto_work = args.work_dir is None
     if args.work_dir:
         work = args.work_dir.expanduser()
     else:
         work = Path(tempfile.mkdtemp(prefix="voice-inquiry-demo-build-"))
-    print(f"WORK DIR: {work}")
-    build_video(demo_dir, out_mp4, work, pstn_clip=args.pstn_clip)
+    print(f"WORK DIR: {work}", flush=True)
+    try:
+        build_video(demo_dir, out_mp4, work, pstn_clip=args.pstn_clip)
+    finally:
+        if auto_work:
+            shutil.rmtree(work, ignore_errors=True)
 
 
 if __name__ == "__main__":

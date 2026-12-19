@@ -614,3 +614,153 @@ def test_console_webhook_static_query_value_override_and_fail_closed():
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_console_webhook_preserves_repeated_request_query_keys():
+    import base64
+    import hashlib
+    import hmac
+    from urllib.parse import urlencode
+
+    token = "repeat-secret-token"
+    params = {"From": "+15550101", "Body": "Stock?", "MessageSid": "SM_REPEAT_1"}
+    form_bytes = urlencode(params).encode("utf-8")
+
+    def _sign(url: str) -> str:
+        payload = url + "".join(f"{k}{params[k]}" for k in sorted(params))
+        return base64.b64encode(
+            hmac.new(token.encode("utf-8"), payload.encode("utf-8"), hashlib.sha1).digest()
+        ).decode("ascii")
+
+    public_url = "https://proxy.example.com/webhooks/twilio/sms"
+    httpd, port = _start_server(twilio_auth_token=token, webhook_public_url=public_url)
+    try:
+        collapsed_sig = _sign(public_url + "?tag=b&step=1")
+        status, _, _ = _request(
+            port,
+            "POST",
+            "/webhooks/twilio/sms?tag=a&tag=b&step=1",
+            body=form_bytes,
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-Twilio-Signature": collapsed_sig,
+            },
+        )
+        assert status == 403
+
+        repeated_sig = _sign(public_url + "?tag=a&tag=b&step=1")
+        status, _, raw = _request(
+            port,
+            "POST",
+            "/webhooks/twilio/sms?tag=a&tag=b&step=1",
+            body=form_bytes,
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-Twilio-Signature": repeated_sig,
+            },
+        )
+        assert status == 200
+        assert b"<Response><Message>" in raw
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_console_webhook_preserves_repeated_static_and_request_keys():
+    import base64
+    import hashlib
+    import hmac
+    from urllib.parse import urlencode
+
+    token = "static-repeat-secret-token"
+    params = {"From": "+15550101", "Body": "Stock?", "MessageSid": "SM_REPEAT_2"}
+    form_bytes = urlencode(params).encode("utf-8")
+
+    def _sign(url: str) -> str:
+        payload = url + "".join(f"{k}{params[k]}" for k in sorted(params))
+        return base64.b64encode(
+            hmac.new(token.encode("utf-8"), payload.encode("utf-8"), hashlib.sha1).digest()
+        ).decode("ascii")
+
+    public_url = "https://proxy.example.com/webhooks/twilio/sms?tag=a&tag=b"
+    httpd, port = _start_server(twilio_auth_token=token, webhook_public_url=public_url)
+    try:
+        collapsed_sig = _sign("https://proxy.example.com/webhooks/twilio/sms?tag=b&step=1")
+        status, _, _ = _request(
+            port,
+            "POST",
+            "/webhooks/twilio/sms?tag=a&tag=b&step=1",
+            body=form_bytes,
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-Twilio-Signature": collapsed_sig,
+            },
+        )
+        assert status == 403
+
+        merged_sig = _sign(public_url + "&step=1")
+        status, _, raw = _request(
+            port,
+            "POST",
+            "/webhooks/twilio/sms?tag=a&tag=b&step=1",
+            body=form_bytes,
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-Twilio-Signature": merged_sig,
+            },
+        )
+        assert status == 200
+        assert b"<Response><Message>" in raw
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_console_webhook_appends_extra_values_for_repeated_key():
+    import base64
+    import hashlib
+    import hmac
+    from urllib.parse import urlencode
+
+    token = "extra-repeat-secret-token"
+    params = {"From": "+15550101", "Body": "Stock?", "MessageSid": "SM_REPEAT_3"}
+    form_bytes = urlencode(params).encode("utf-8")
+
+    def _sign(url: str) -> str:
+        payload = url + "".join(f"{k}{params[k]}" for k in sorted(params))
+        return base64.b64encode(
+            hmac.new(token.encode("utf-8"), payload.encode("utf-8"), hashlib.sha1).digest()
+        ).decode("ascii")
+
+    public_url = "https://proxy.example.com/webhooks/twilio/sms?tag=a"
+    httpd, port = _start_server(twilio_auth_token=token, webhook_public_url=public_url)
+    try:
+        collapsed_sig = _sign("https://proxy.example.com/webhooks/twilio/sms?tag=c")
+        status, _, _ = _request(
+            port,
+            "POST",
+            "/webhooks/twilio/sms?tag=a&tag=b&tag=c",
+            body=form_bytes,
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-Twilio-Signature": collapsed_sig,
+            },
+        )
+        assert status == 403
+
+        merged_sig = _sign("https://proxy.example.com/webhooks/twilio/sms?tag=a&tag=b&tag=c")
+        status, _, raw = _request(
+            port,
+            "POST",
+            "/webhooks/twilio/sms?tag=a&tag=b&tag=c",
+            body=form_bytes,
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-Twilio-Signature": merged_sig,
+            },
+        )
+        assert status == 200
+        assert b"<Response><Message>" in raw
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

@@ -60,26 +60,37 @@ def verify_twilio_signature(
 def _merge_webhook_url(configured_url: str, request_path: str) -> str:
     """Return the configured public URL with the request query merged in.
 
-    Static query parameters on the configured URL keep their position and are
-    never dropped. Request parameters replace the value of an existing key in
-    place (so keys are not duplicated) and are appended when new.
+    Static query parameters keep their position. Request values replace the
+    static values for the same key at the first static position, and new keys
+    append in request order, so repeated keys keep every value in order.
     """
     req_query = urlparse(request_path).query
     if not req_query:
         return configured_url
     parsed = urlparse(configured_url)
-    parts = [part for part in parsed.query.split("&") if part]
-    index_by_key: dict[str, int] = {}
-    for i, part in enumerate(parts):
-        index_by_key.setdefault(unquote_plus(part.split("=", 1)[0]), i)
-    for req_part in (part for part in req_query.split("&") if part):
-        key = unquote_plus(req_part.split("=", 1)[0])
-        if key in index_by_key:
-            parts[index_by_key[key]] = req_part
-        else:
-            index_by_key[key] = len(parts)
-            parts.append(req_part)
-    return urlunparse(parsed._replace(query="&".join(parts)))
+    static_parts = [part for part in parsed.query.split("&") if part]
+    request_groups: dict[str, list[str]] = {}
+    request_order: list[str] = []
+    for part in (part for part in req_query.split("&") if part):
+        key = unquote_plus(part.split("=", 1)[0])
+        if key not in request_groups:
+            request_groups[key] = []
+            request_order.append(key)
+        request_groups[key].append(part)
+    merged: list[str] = []
+    inserted: set[str] = set()
+    for part in static_parts:
+        key = unquote_plus(part.split("=", 1)[0])
+        if key in request_groups:
+            if key not in inserted:
+                merged.extend(request_groups[key])
+                inserted.add(key)
+            continue
+        merged.append(part)
+    for key in request_order:
+        if key not in inserted:
+            merged.extend(request_groups[key])
+    return urlunparse(parsed._replace(query="&".join(merged)))
 
 
 def escape_html(value: str) -> str:
