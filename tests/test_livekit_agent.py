@@ -145,3 +145,82 @@ def test_runtime_blocks_emergency_number_even_in_dry_run():
     check = rt.check_pre_dial()
     assert not check.allowed
     assert check.rule_triggered == "emergency_number"
+
+
+@pytest.mark.asyncio
+async def test_entrypoint_consumes_quota_only_for_live_calls(monkeypatch: pytest.MonkeyPatch):
+    from voice_inquiry_mcp.adapters import livekit_agent
+    from voice_inquiry_mcp.safety import PreDialGuard
+
+    captured_calls: list[bool] = []
+    shared_guard = PreDialGuard(allowlist=["+1-555-0100"], max_calls_per_hour=1)
+    orig_check = shared_guard.check
+
+    def spy_check(number: str, **kwargs):
+        captured_calls.append(bool(kwargs.get("consume_quota", False)))
+        return orig_check(number, **kwargs)
+
+    monkeypatch.setattr(shared_guard, "check", spy_check)
+
+    def fake_runtime_init(self, payload, config=None, guard=None):
+        self.payload = payload
+        self.config = config or livekit_agent.LiveKitAgentConfig.from_env()
+        self.guard = shared_guard
+        self.etiquette = livekit_agent.EtiquetteGate(lang=payload.lang)
+        self.hold_detector = livekit_agent.HoldDetector()
+        self.whisper = livekit_agent.WhisperManager()
+        self.ivr = livekit_agent.IvrNavigator(mode=payload.ivr_mode)
+        self.transcript = []
+        self.last_safety_check = None
+
+    async def noop_sleep(_sec: float) -> None:
+        return None
+
+    class FakeParticipant:
+        async def publish_data(self, _data: bytes, reliable: bool = True) -> None:
+            return None
+
+    class FakeRoom:
+        local_participant = FakeParticipant()
+
+    class FakeJob:
+        def __init__(self, metadata: str) -> None:
+            self.metadata = metadata
+
+    class FakeCtx:
+        def __init__(self, metadata: str) -> None:
+            self.job = FakeJob(metadata)
+            self.room = FakeRoom()
+
+        async def connect(self) -> None:
+            return None
+
+    monkeypatch.setattr(livekit_agent.InquirySessionRuntime, "__init__", fake_runtime_init)
+    monkeypatch.setattr(livekit_agent.asyncio, "sleep", noop_sleep)
+    monkeypatch.setenv("LIVEKIT_URL", "wss://example.livekit.cloud")
+    monkeypatch.setenv("LIVEKIT_API_KEY", "APIkey")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", "secret")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("LIVEKIT_SIP_OUTBOUND_TRUNK_ID", "ST_test")
+    monkeypatch.setenv("VOICE_INQUIRY_ALLOWLIST", "+1-555-0100")
+
+    # Dry-run MUST NOT consume quota.
+    monkeypatch.setenv("VOICE_INQUIRY_DRY_RUN", "true")
+    await livekit_agent.entrypoint(
+        FakeCtx(json.dumps({"session_id": "dry-1", "target_number": "+1-555-0100", "dry_run": True}))
+    )
+    assert captured_calls[-1] is False
+    assert shared_guard.rate_limiter.count_last_hour == 0
+
+    # Live call MUST consume quota; second live call hits rate_limit.
+    monkeypatch.setenv("VOICE_INQUIRY_DRY_RUN", "false")
+    await livekit_agent.entrypoint(
+        FakeCtx(json.dumps({"session_id": "live-1", "target_number": "+1-555-0100", "dry_run": False}))
+    )
+    assert captured_calls[-1] is True
+    assert shared_guard.rate_limiter.count_last_hour == 1
+
+    with pytest.raises(PermissionError, match="rate_limit"):
+        await livekit_agent.entrypoint(
+            FakeCtx(json.dumps({"session_id": "live-2", "target_number": "+1-555-0100", "dry_run": False}))
+        )

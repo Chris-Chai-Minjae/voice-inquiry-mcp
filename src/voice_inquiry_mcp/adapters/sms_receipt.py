@@ -146,11 +146,21 @@ class SmsReceiptSender:
             )
 
         client = self._create_client()
-        message = client.messages.create(
-            from_=payload["from_"],
-            to=payload["to"],
-            body=capped_body,
-        )
+        try:
+            message = client.messages.create(
+                from_=payload["from_"],
+                to=payload["to"],
+                body=capped_body,
+            )
+        except Exception as exc:
+            err_code = getattr(exc, "code", None)
+            status = getattr(exc, "status", None)
+            detail = f"code={err_code}" if err_code is not None else type(exc).__name__
+            if status is not None:
+                detail = f"status={status}, {detail}"
+            raise RuntimeError(
+                f"Twilio Messaging API request failed ({detail}); sensitive details redacted."
+            ) from None
         return SmsSendResult(
             sent=True,
             dry_run=False,

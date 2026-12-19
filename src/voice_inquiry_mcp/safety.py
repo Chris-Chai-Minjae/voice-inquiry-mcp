@@ -31,7 +31,8 @@ def normalize_phone_number(number: str, *, origin_country: str | None = None) ->
     """Strip formatting characters while preserving `+` and distinguishing IDD `010` from KR mobiles.
 
     Rules for leading `010`:
-    - When `origin_country="KR"`, `010` is always kept as a domestic mobile prefix.
+    - When `origin_country="KR"`, 11-digit (or shorter) `010` numbers are kept as domestic mobile
+      prefixes; longer numbers (`len > 11`) still fall through to IDD stripping/blocking.
     - When `origin_country="JP"`, `010` before >2 digits is treated as Japan's IDD exit prefix.
     - When `origin_country` is unset, an 11-digit `010` + 8-digit number is treated as a Korean
       domestic mobile and is NOT stripped. True IDD `010` dialing requires either:
@@ -51,7 +52,7 @@ def normalize_phone_number(number: str, *, origin_country: str | None = None) ->
             return f"+{digits[len(exit_code):]}"
     if digits.startswith("010"):
         origin = origin_country.upper() if origin_country else None
-        if origin == "KR":
+        if origin == "KR" and len(digits) <= 11:
             return digits
         if origin == "JP":
             if len(digits) > 5:

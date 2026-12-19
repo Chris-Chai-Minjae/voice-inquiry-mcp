@@ -326,7 +326,8 @@ async def entrypoint(ctx: Any) -> None:
     payload = InquiryJobPayload.from_json(getattr(ctx.job, "metadata", "") or "")
     runtime = InquirySessionRuntime(payload=payload, config=config)
 
-    safety = runtime.check_pre_dial(consume_quota=False)
+    dry_run = runtime.config.dry_run or payload.dry_run
+    safety = runtime.check_pre_dial(consume_quota=not dry_run)
     if not safety.allowed:
         raise PermissionError(
             f"PreDialGuard blocked call ({safety.rule_triggered}): {safety.reason}"
@@ -334,7 +335,7 @@ async def entrypoint(ctx: Any) -> None:
 
     await ctx.connect()
 
-    if runtime.config.dry_run or payload.dry_run:
+    if dry_run:
         # In dry-run mode we never dial a real SIP trunk; finalize immediately.
         result = runtime.finalize_result(sip_status=200)
         await ctx.room.local_participant.publish_data(

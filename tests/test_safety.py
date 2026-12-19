@@ -130,3 +130,22 @@ def test_origin_country_jp_strips_010_idd_even_for_11_digits():
     raw = "010" + "81" + "123456"
     assert normalize_phone_number(raw, origin_country="JP") == "+81123456"
     assert normalize_phone_number(raw, origin_country="KR") == raw
+
+
+@pytest.mark.parametrize(
+    "number,expected_norm",
+    [
+        ("010" + "81" + "0120555123", "+810120555123"),
+        ("010" + "1" + "9005550199", "+19005550199"),
+        ("010" + "82" + "0601234567", "+820601234567"),
+    ],
+)
+def test_origin_country_kr_does_not_skip_idd_for_over_11_digits(
+    number: str,
+    expected_norm: str,
+):
+    assert normalize_phone_number(number, origin_country="KR") == expected_norm
+    guard = PreDialGuard(allowlist=[number, expected_norm])
+    res = guard.check(number, origin_country="KR", dry_run=True)
+    assert not res.allowed
+    assert res.rule_triggered is not None

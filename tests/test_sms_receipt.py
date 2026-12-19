@@ -83,3 +83,36 @@ def test_sms_sender_live_mode_payload_formatting():
     assert recorded["to"] == "+15550102"
     assert len(recorded["body"]) <= 120
     assert recorded["body"].endswith("...")
+
+
+def test_sms_sender_redacts_secrets_on_twilio_exception():
+    class FakeTwilioError(Exception):
+        code = 21211
+        status = 400
+
+    class FailingMessages:
+        def create(self, **kwargs):
+            raise FakeTwilioError(
+                "Auth failed for ACsecret123456 with token tok_super_secret body=PRIVATE"
+            )
+
+    class FailingClient:
+        messages = FailingMessages()
+
+    cfg = SmsReceiptConfig(
+        account_sid="ACsecret123456",
+        auth_token="tok_super_secret",
+        from_number="+15550101",
+        dry_run=False,
+    )
+    sender = SmsReceiptSender(config=cfg, client_factory=lambda sid, tok: FailingClient())
+    with pytest.raises(RuntimeError) as exc_info:
+        sender.send("PRIVATE", to_number="+15550102")
+
+    msg = str(exc_info.value)
+    assert "status=400" in msg
+    assert "code=21211" in msg
+    assert "ACsecret123456" not in msg
+    assert "tok_super_secret" not in msg
+    assert "PRIVATE" not in msg
+    assert exc_info.value.__cause__ is None
