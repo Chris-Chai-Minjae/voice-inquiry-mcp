@@ -132,9 +132,9 @@ previously only matched `press <d> for <label>` and fell back to digit `0`.
 (`speak with product staff`) reliably.
 
 
-## Judge Phone Line (Ready to Activate — PSTN Unverified)
+## Judge Phone Line (LiveKit Ready — PSTN Blocked by Twilio Compliance, Unverified)
 
-> **Status: READY TO ACTIVATE, PSTN UNVERIFIED.** The LiveKit Cloud agents, inbound trunk, and dispatch rule are created, and judge mode, mock store, routing, and caps pass over LiveKit Cloud WebRTC. The Twilio origination URI is **not yet set**, and PSTN loopback test calls currently end with **SIP 403**. The judge number is **not yet live for PSTN dial-in**. Do not describe the phone line as working over PSTN until the loopback and judge-mode PSTN tests pass.
+> **Status: LIVEKIT SIDE READY; PSTN BLOCKED, UNVERIFIED.** The LiveKit Cloud agents, inbound trunk, and dispatch rule are created, and judge mode, mock store, routing, and caps pass over LiveKit Cloud WebRTC. The Twilio origination URI and loopback-only Call Recording are set, but PSTN loopback test calls are blocked by **Twilio error 32203 (Call blocked by Twilio, Phone number is blacklisted)** because the account lacks a US Business Profile for termination. No PSTN loopback recording exists yet, and the judge number is **not live for PSTN dial-in**. Do not describe the phone line as working over PSTN until the loopback and judge-mode PSTN tests pass.
 
 Real phone numbers, trunk/dispatch/agent IDs, and the project SIP URI are kept out of this public repo. Use the placeholders below, and print the real identifiers only to the local terminal with `scripts/setup_judge_line.py`.
 
@@ -171,16 +171,16 @@ Live mode is opt-in. The code default remains `dry_run=True` (`JUDGE_LINE_LIVE_M
 | Judge number | `<JUDGE_TEST_NUMBER>` (US local; monthly cost $1.15; private report has the full number) |
 | Trunk | `voice-inquiry-hackathon` (SID `<TWILIO_TRUNK_SID>`) |
 | Termination URI | `voice-inquiry-hackathon.pstn.twilio.com` (TLS/SRTP secure trunking, credential list) |
-| Origination URI | **Not set yet.** Target: `sip:<LIVEKIT_SIP_URI>;transport=tls` (priority 1, weight 1, enabled; TLS because secure trunking rejects plaintext; default TLS port 5061) |
-| Call Recording | **Not enabled yet.** Planned: `Record from ringing` (single channel) only for the loopback capture, then disabled again before judging so judge calls are not recorded |
+| Origination URI | Set by muse: `sip:<LIVEKIT_SIP_URI>;transport=tls` (priority 1, weight 1, enabled; TLS because secure trunking rejects plaintext) |
+| Call Recording | Enabled by muse: `Record from ringing` (single channel) for the loopback capture only; must be disabled again before judging so judge calls are not recorded |
 | Existing outbound number/trunk | `<OUTBOUND_CALLER_NUMBER>` / `japan-store-caller` (`<LIVEKIT_OUTBOUND_TRUNK_ID>`) left unchanged |
 
 Steps on the Twilio side, in order:
 
-1. Add the origination URI `sip:<LIVEKIT_SIP_URI>;transport=tls` to `voice-inquiry-hackathon` (priority 1, weight 1, enabled). Do not change `japan-store-caller` or `<OUTBOUND_CALLER_NUMBER>`.
-2. Enable `Record from ringing` (single channel) on `voice-inquiry-hackathon` only for the loopback capture.
-3. Run the loopback test and download the Twilio recording; then turn Call Recording off before judging.
-4. Diagnose the current loopback `SIP 403`: inspect Twilio Call Logs/Debugger for the outbound call from `<OUTBOUND_CALLER_NUMBER>` to `<JUDGE_TEST_NUMBER>`. Likely causes are the account's Voice Geographic Permissions not including the destination country (`+1`) or a same-account Twilio-number call restriction. Enable only what is needed for this demo, within the call budget, then retry.
+1. Origination URI `sip:<LIVEKIT_SIP_URI>;transport=tls` is set on `voice-inquiry-hackathon` (priority 1, weight 1, enabled). `japan-store-caller` and `<OUTBOUND_CALLER_NUMBER>` are unchanged.
+2. `Record from ringing` (single channel) is enabled on `voice-inquiry-hackathon` only for the loopback capture; turn Call Recording off after the capture and before judging.
+3. **PSTN blocker (muse 706):** Twilio Call Logs/Debugger show **error 32203, "Call blocked by Twilio, Phone number is blacklisted"** for `<OUTBOUND_CALLER_NUMBER>` → `<JUDGE_TEST_NUMBER>`. US Geo Permission is enabled; Caller ID, Termination URI, and Credential are normal. muse reports the cause as the Primary profile being Individual with no Business Profile, missing the US termination requirement introduced after October 2025 (trunk warning: Missing Business Profile). The loopback is not explicitly blocked.
+4. Next action: register and get approval for a Twilio Trust Hub Business Profile, then retry the loopback within budget; if that is not available in time, use an internal routing test as the fallback. Do not retry the PSTN loopback until this is resolved.
 
 ### LiveKit Cloud SIP side (created, ready)
 
@@ -245,7 +245,7 @@ A caller over a cap hears a short blocked message ("Sorry, the judge line is una
 4. Over the real phone audio: the mock store plays its 2-stage ARS; the inquiry agent hears the prompts, sends RFC 4733 DTMF `1` then `2`, suppresses speech during hold music, waits for the human greeting, asks its combined stock + hold question, hears the mock store's `confirmed` answer, reads the one-sentence summary, and says goodbye. Both sides satisfy `EtiquetteGate` before hangup.
 5. Turn Call Recording off after the capture; the demo clip uses the masked number only.
 
-Current blocker: the last loopback attempt disconnected while `sip.callStatus=dialing` and the agent log showed `sip_status: 403`; Twilio origination is still empty and the 403 diagnosis is pending. No PSTN recording exists yet.
+Current blocker: Twilio returns **32203 Call blocked by Twilio, Phone number is blacklisted**; origination and recording are set, but the account needs a Trust Hub US Business Profile before PSTN termination works. No PSTN recording exists yet.
 
 ### Verification record
 
@@ -256,5 +256,5 @@ Current blocker: the last loopback attempt disconnected while `sip.callStatus=di
 | Judge mode E2E over LiveKit Cloud WebRTC (Korean, `2`) | Korean menu, Korean question/hold/summary/farewell; transcript verified |
 | Mock store agent E2E over WebRTC | ARS `1 → 2`, hold prompt, human greeting, confirmed answer, farewell; transcript verified |
 | Per-caller daily cap E2E (same caller, 4 calls) | Calls 1–3 spoke the language menu; call 4 spoke the blocked message and disconnected |
-| PSTN loopback + recording | **Not verified yet** — Twilio origination unset; loopback attempts returned SIP 403; no recording exists |
-| Real judge-mode PSTN calls | **Not run yet** — waiting for PSTN activation |
+| PSTN loopback + recording | **Blocked, not verified** — Twilio error 32203 (missing US Business Profile); origination and loopback-only recording are set; no recording exists |
+| Real judge-mode PSTN calls | **Not run yet** — blocked by the same Twilio 32203 / Business Profile requirement |
