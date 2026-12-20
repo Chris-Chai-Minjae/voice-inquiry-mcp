@@ -145,7 +145,7 @@ Real phone numbers, trunk/dispatch/agent IDs, and the project SIP URI are kept o
 | `voice-inquiry-mcp` | `<LIVEKIT_INQUIRY_AGENT_ID>` | `us-east` | Judge mode on inbound calls; loopback inquiry initiator when dispatched with `mode=loopback`; branches on the SIP caller attribute |
 | `voice-inquiry-sandbox-ivr` | `<LIVEKIT_SANDBOX_AGENT_ID>` | `us-east` | Mock store IVR when the SIP caller is `<OUTBOUND_CALLER_NUMBER>`; otherwise inactive |
 
-Both agents run the voice pipeline from `src/voice_inquiry_mcp/judge_voice.py`: ElevenLabs Scribe STT + ElevenLabs TTS, Silero VAD, the deterministic `JudgeLineFlow` / `LoopbackInquiryFlow` / `SandboxIvrStateMachine`, and the existing `EtiquetteGate`, `HoldDetector`, `IvrNavigator`, and `extract_evidence`.
+The judge agent runs a LiveKit Inference realtime model (`openai/gpt-realtime-2.1`, voice `marin`, speed `1.08`, minimal reasoning, near-field noise reduction) with `ServerVad` (threshold `0.55`, prefix padding `260 ms`, silence `250 ms`, barge-in enabled) and `gpt-4o-mini-transcribe` input transcription with auto-detected language. The mock store IVR keeps the deterministic `SandboxIvrStateMachine` voice path; the loopback keeps `LoopbackInquiryFlow`.
 
 Live mode is opt-in. The code default remains `dry_run=True` (`JUDGE_LINE_LIVE_MODE` unset); deployment uses `JUDGE_LINE_LIVE_MODE=true` as a LiveKit Cloud agent secret.
 
@@ -215,12 +215,15 @@ Dispatch rules cannot filter on caller ID, so both deployed agents receive the i
 
 Once PSTN activation is verified, the judge flow is:
 
-1. The agent checks caps/auth before starting STT/TTS. On a blocked call it uses a TTS-only path for the short unavailable message.
-2. It introduces itself as an AI assistant and plays the short DTMF menu: `1` English (default and on timeout), `2` Korean, `3` Japanese.
-3. It asks its normal inquiry: "Do you have Trail Shoes in stock?" If the clerk confirms, it asks: "Could you hold one for me for two hours?"
-4. It applies the honest extractor result: clear confirmation → `confirmed`, clear refusal → `denied`, hedged or unclear reply → `uncertain` with the verbatim `evidence_quote` preserved.
-5. It reads one one-sentence summary of the result back, then a localized farewell. `EtiquetteGate` blocks hangup until farewell playback completes plus `1.0 s`; only then does it delete the room (SIP BYE).
-6. Hold prompts/music suppress agent speech; the agent resumes the pending question when a human greeting is detected. After 20 seconds of silence it says a polite localized goodbye before any hard cap.
+1. The app checks caps/auth before starting the realtime model. On a blocked call it uses the short unavailable message and disconnects.
+2. Input audio is held detached while the app speaks the fixed AI-assistant disclosure and stock question in English, then the realtime model follows the clerk's language (English, Korean, or Japanese). Language is auto-detected; there is no DTMF menu.
+3. The model asks naturally about Trail Shoes stock, and if confirmed asks for a two-hour hold. `ServerVad` has barge-in enabled so the clerk can talk over the agent.
+4. Greetings, preambles, or a question back get a natural re-ask from the realtime model; they never end the call.
+5. The model records its outcome with `record_stock_result(status, evidence_quote, hold)`. Code cross-checks that tool result with the rule-based extractor (the P0 fixes above): `confirmed` is allowed only when both agree, and any disagreement, retraction, hedge, or question becomes `uncertain`. The app speaks the one-sentence summary from the gated result, not from free model text; the model then says a short goodbye and calls `finish_call`.
+6. Structured per-call logs record state transitions, each callee turn's extraction status/confidence, tool results, the gate decision, the spoken summary, and the end reason, using only the salted caller hash and no phone numbers.
+7. Step 7 silence/20-second no-answer and hard 5-minute caps remain enforced in code; the cap decision is unchanged.
+
+Cost estimate per minute (model inference only): realtime `gpt-realtime-2.1` `$0.0676/min` + `gpt-4o-mini-transcribe` about `$0.003/min` = about `$0.0706/min`, against the old ElevenLabs pipeline (Scribe STT about `$0.0037/min` + Turbo v2.5 TTS about `$0.0375/min` at ~750 characters/min) = about `$0.0412/min`: about `$0.0294/min` more (about 71%), or about `$0.020` more for a 41-second call. The realtime model is billed through LiveKit Inference credits; the old figure depends on spoken characters.
 
 Enforced in code:
 
@@ -251,9 +254,11 @@ Current blocker: Twilio returns **32203 Call blocked by Twilio, Phone number is 
 
 | Check | Result |
 | --- | --- |
-| `python3 -m pytest -q` | 158 passed |
-| Judge mode E2E over LiveKit Cloud WebRTC (English, `1`) | Agent spoke menu, question, hold question, one-sentence confirmed summary, farewell; transcript verified |
-| Judge mode E2E over LiveKit Cloud WebRTC (Korean, `2`) | Korean menu, Korean question/hold/summary/farewell; transcript verified |
+| `python3 -m pytest -q` | 413 passed (includes the 152-case adversarial table) |
+| Realtime judge WebRTC, long real-call answer | Fixed opening, natural hold question, gated confirmed one-sentence summary, goodbye; tool + extractor agreed |
+| Realtime judge WebRTC, "Hi there" then answer | Natural re-ask, hold question, gated confirmed summary, goodbye |
+| Realtime judge WebRTC, "Yes." then "Actually no, it is sold out." | Hold question, then retraction downgraded to uncertain (never confirmed) |
+| Realtime judge WebRTC, Korean caller | Korean natural hold re-ask, Korean gated confirmed summary, Korean goodbye |
 | Mock store agent E2E over WebRTC | ARS `1 → 2`, hold prompt, human greeting, confirmed answer, farewell; transcript verified |
 | Per-caller daily cap E2E (same caller, 4 calls) | Calls 1–3 spoke the language menu; call 4 spoke the blocked message and disconnected |
 | PSTN loopback + recording | **Blocked, not verified** — Twilio error 32203 (missing US Business Profile); origination and loopback-only recording are set; no recording exists |
