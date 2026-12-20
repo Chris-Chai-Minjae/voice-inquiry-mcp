@@ -234,3 +234,20 @@ def test_clause_scoped_negation_still_confirms_positive_answers(text, lang, expe
         caller_lang=lang,
     )
     assert out.status.value == expected, (text, out)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Yes, we have it in stock and ready for pick-up today.",
+        "Yes, we have it in-stock and ready for pick up today.",
+        "We have it in-stock right now.",
+        "We have Trail-Shoes in stock and ready for pickup today.",
+    ],
+)
+def test_asr_hyphenation_keeps_clean_confirms(text):
+    out = extract_evidence(
+        [TranscriptTurn(speaker="callee", text=text, lang="en-US")],
+        caller_lang="en-US",
+    )
+    assert out.status.value == "confirmed", (text, out)

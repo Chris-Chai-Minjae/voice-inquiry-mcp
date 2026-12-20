@@ -542,14 +542,14 @@ _EN_SAFE_TOKENS = frozenset(
     """
     yes yeah yep yup sure of course no problem worries worry doubt about all right now
     today currently here there available stock plenty lots lot loads load some any
-    remaining left unit units pair pairs shelf pickup sale sell sells selling good
+    remaining left unit units pair pairs shelf pickup ready sale sell sells selling good
     great definitely absolutely certainly indeed very much thank thanks please okay ok
     alright welcome anytime come by time times we we've we're we'd i i'm i've am it
     it's its they they're that that's this these those the a an and or is are do does
     have has got get can hold holding one two three four five six seven eight nine ten
     dozen hundred hour hours minute minutes item items for you me us your our my to in
     on from as up off so also too just test simulation inquiry um uh er erm hm hmm oh
-    well though anyway sorry store shop second seconds moment i'm i've we've we're we'd
+    well though anyway sorry store shop second seconds moment pick i'm i've we've we're we'd
     it's that's they're you're am
     """.split()
 )
@@ -623,8 +623,12 @@ _PRE_CONFIRM_BAD_RE = re.compile(
 )
 
 
+_HYPHEN_JOIN_RE = re.compile(r"(?<=[A-Za-z0-9])[-–—－−](?=[A-Za-z0-9])")
+
+
 def _clean_clause_text(clause: str) -> str:
-    cleaned = _IDIOMATIC_POSITIVE_RE.sub(" ", clause)
+    normalized = _HYPHEN_JOIN_RE.sub(" ", clause)
+    cleaned = _IDIOMATIC_POSITIVE_RE.sub(" ", normalized)
     return _HOLD_NEGATION_CLAUSE_RE.sub(" ", cleaned)
 
 

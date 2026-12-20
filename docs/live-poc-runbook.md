@@ -256,7 +256,7 @@ Current blocker: Twilio returns **32203 Call blocked by Twilio, Phone number is 
 
 | Check | Result |
 | --- | --- |
-| `python3 -m pytest -q` | 717 passed, 1 skipped (includes the 152-case R1 table, 129-case held-out table, 21-case pre-negation table, and 95-case Table D) |
+| `python3 -m pytest -q` | 721 passed, 1 skipped (includes the 152-case R1 table, 129-case held-out table, 21-case pre-negation table, and 95-case Table D) |
 | Realtime judge WebRTC, long real-call answer | Fixed opening, fixed hold question (confirmed + hold required), code-spoken gated confirmed summary, fixed goodbye; tool + extractor agreed; `summary_verbatim=true` if model audio dropped |
 | Realtime judge WebRTC, "Hi there" then answer | One code re-ask (`non_answer_reask`), hold question, gated confirmed summary, goodbye |
 | Realtime judge WebRTC, "Yes." then "Actually no, it is sold out." | Hold question after the bare yes, then retraction downgraded to uncertain (never confirmed) |
