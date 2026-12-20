@@ -317,6 +317,26 @@ class RealtimeGateDecision:
         return json.dumps(self.tool_response(), ensure_ascii=False)
 
 
+def resolve_caller_language(
+    text: str,
+    language: str | None = None,
+    *,
+    default: str = "en-US",
+) -> str:
+    has_hangul = any("\uac00" <= ch <= "\ud7a3" for ch in text)
+    has_japanese_kana = any(
+        "\u3040" <= ch <= "\u30ff" for ch in text
+    )
+    raw = (language or "").strip().lower()
+    if has_hangul:
+        return "ko-KR"
+    if has_japanese_kana:
+        return "ja-JP"
+    if raw:
+        return _normalize_lang_code(raw, default)
+    return default
+
+
 class RealtimeJudgeGate:
     """Cross-check the realtime model's tool result against the rule-based extractor."""
 
@@ -340,9 +360,7 @@ class RealtimeJudgeGate:
         clean = (text or "").strip()
         if not clean:
             return
-        lang = transcript_language(
-            [TranscriptTurn(speaker="callee", text=clean, lang=language or self.caller_lang)]
-        )
+        lang = resolve_caller_language(clean, language, default=self.caller_lang)
         self.transcript.append(
             TranscriptTurn(speaker="callee", text=clean, lang=lang)
         )

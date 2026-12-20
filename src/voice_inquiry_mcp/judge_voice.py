@@ -7,6 +7,7 @@ import inspect
 import json
 import logging
 import os
+import re
 import time
 from datetime import timedelta
 from typing import Any
@@ -364,6 +365,14 @@ def _set_audio_input_enabled(session: Any, enabled: bool) -> None:
         set_fn(enabled)
 
 
+def _redact_for_log(value: Any) -> str:
+    return re.sub(
+        r"[+]?\d[\d\s-]{7,}\d",
+        "<number>",
+        str(value or ""),
+    )[:1200]
+
+
 def _extract_item_text(item: Any) -> tuple[str, str]:
     role = str(getattr(item, "role", "") or "")
     text_content = getattr(item, "text_content", None)
@@ -524,6 +533,8 @@ async def _run_realtime_judge(
             confidence=out.confidence,
             stage="realtime_listening",
             turn=len(gate.transcript),
+            language=gate.transcript[-1].lang,
+            evidence_quote=_redact_for_log(out.evidence_quote),
         )
         transcript_event.set()
 
