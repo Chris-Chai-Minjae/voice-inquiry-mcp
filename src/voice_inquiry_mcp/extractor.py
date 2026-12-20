@@ -367,7 +367,32 @@ def _has_korean_an_negation(sentence: str) -> bool:
     return bool(_KOREAN_AN_NEGATION_RE.search(sentence))
 
 
-def _analyze_sentence(sentence: str) -> _SentenceInfo:
+def _negation_after_first_confirmation(positive_text: str, lower: str) -> bool:
+    positions = [lower.find(p) for p in _CONFIRMED_PATTERNS if p in lower]
+    first_confirm = min(positions) if positions else None
+    matches = list(_NEGATION_RE.finditer(positive_text))
+    if _has_korean_an_negation(positive_text):
+        spans = list(_KOREAN_AN_NEGATION_RE.finditer(positive_text))
+        matches.extend(spans)
+        if any(
+            not _NEGATION_RE.search(
+                positive_text[max(0, match.start() - 4) : match.end() + 4]
+            )
+            for match in spans
+        ):
+            if first_confirm is None:
+                return True
+            return any(match.start() >= first_confirm for match in spans)
+    if first_confirm is None:
+        return bool(matches) or _has_korean_an_negation(positive_text)
+    return any(match.start() >= first_confirm for match in matches)
+
+
+def _analyze_sentence(
+    sentence: str,
+    *,
+    unpunctuated_long: bool = False,
+) -> _SentenceInfo:
     stock_text = _strip_hold_negation(sentence)
     positive_text = _IDIOMATIC_POSITIVE_RE.sub(" ", stock_text)
     lower = positive_text.lower()
@@ -377,9 +402,12 @@ def _analyze_sentence(sentence: str) -> _SentenceInfo:
     uncertain = any(p in lower for p in _UNCERTAIN_PATTERNS) or bool(
         _HOLD_ON_RE.search(positive_text)
     )
-    negation = bool(_NEGATION_RE.search(positive_text)) or _has_korean_an_negation(
-        positive_text
-    )
+    if unpunctuated_long and confirmed:
+        negation = _negation_after_first_confirmation(positive_text, lower)
+    else:
+        negation = bool(_NEGATION_RE.search(positive_text)) or _has_korean_an_negation(
+            positive_text
+        )
     bare_negative = bool(_BARE_NEGATIVE_RE.fullmatch(positive_text.strip()))
     return _SentenceInfo(
         text=sentence,
@@ -572,7 +600,16 @@ def extract_evidence(
             InquiryStatus.CONFIRMED, 0.90, quote, quote_lang, caller_lang
         )
 
-    infos = [_analyze_sentence(sentence) for sentence in _split_sentences(quote)]
+    sentences = _split_sentences(quote)
+    unpunctuated_long = (
+        len(sentences) == 1
+        and len(quote.strip()) > 120
+        and len(re.findall(r"[.!?。！？]", quote)) <= 1
+    )
+    infos = [
+        _analyze_sentence(sentence, unpunctuated_long=unpunctuated_long)
+        for sentence in sentences
+    ]
     any_question = any(info.is_question for info in infos)
     any_uncertain = any(info.uncertain for info in infos)
     any_denied = any(info.denied for info in infos)

@@ -452,3 +452,31 @@ def test_extractor_ignores_a_hold_answer_when_checking_stock_transcript():
     ]
     out = extract_evidence(transcript, caller_lang="en-US")
     assert out.status == InquiryStatus.CONFIRMED
+
+
+def test_unpunctuated_realtime_transcript_still_confirms_the_real_call_turn():
+    transcript = (
+        "I'm Oh um hi just you know calling on behalf of Bindlebutt as an AI assistant "
+        "I should mention this is strictly a test simulation not a real store inquiry "
+        "but um for this test yes we have it in stock and ready for pickup today"
+    )
+    gate = RealtimeJudgeGate(JudgeLineConfig(live_mode=True, item="Trail Shoes"))
+    gate.record_callee_turn(transcript, language="en-US")
+    decision = gate.record_stock_result("confirmed", transcript, True)
+    assert decision.extractor_status == InquiryStatus.CONFIRMED
+    assert decision.agreement is True
+    assert decision.final_status == InquiryStatus.CONFIRMED
+    assert decision.summary_text is not None
+    assert "Trail Shoes in stock" in decision.summary_text
+
+
+def test_unpunctuated_not_in_stock_stays_uncertain_and_never_confirms():
+    transcript = (
+        "not in stock right now sorry we do not carry that item please try another store "
+        "next tuesday maybe"
+    )
+    gate = RealtimeJudgeGate(JudgeLineConfig(live_mode=True))
+    gate.record_callee_turn(transcript, language="en-US")
+    decision = gate.record_stock_result("confirmed", transcript, True)
+    assert decision.final_status == InquiryStatus.UNCERTAIN
+    assert decision.agreement is False
