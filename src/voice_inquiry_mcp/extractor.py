@@ -453,6 +453,274 @@ _CONFIRMED_PATTERNS = (
     "取り置き",
 )
 
+# Clause splitting: a confirmation only covers its clause and later clauses.
+_CLAUSE_SPLIT_RE = re.compile(
+    r",|;|\bbut\b|\bhowever\b|\banyway\b|\bthough\b|\byet\b|\balthough\b",
+    re.IGNORECASE,
+)
+_QUESTION_ANY_RE = re.compile(r"[?？]")
+_QUESTION_START_RE = re.compile(
+    r"^(?:is|are|am|do|does|did|can|could|would|will|should|have|has|had|"
+    r"what|why|how|who|when|where|which|whether)\b"
+    r"|^(?:나요|인가요|까요|을까요|ㄹ까요|ですか|ますか|ありませんか|ございますか)"
+    r"|(?:나요|인가요|까요|을까요|ㄹ까요|ですか|ますか|ありませんか|ございますか)\s*[.!?。！？]?$",
+    re.IGNORECASE,
+)
+_BAD_STOCK_DETAIL_RE = re.compile(
+    r"\b(?:recalls?|recalled|defective|broken|damaged|reserved|layaway|set\s+aside|"
+    r"spoken\s+for|display\s+(?:model|models|unit|units)?|display|floor\s+samples?|"
+    r"floor|sample|samples|kids\s+sizes?|sizes?\s+only|refurbished|pre-?order|"
+    r"backorder|returned|open[- ]box|as[- ]is|final\s+sale|clearance)\b|"
+    r"전시|진열|파손|고장|리콜|예약|반품|불가|"
+    r"展示品|予約|売約|破損|故障|リコール|返品|いたしかね|難しい|できません|"
+    r"不可",
+    re.IGNORECASE,
+)
+_ZERO_QUANTITY_RE = re.compile(
+    r"(?<!\d)0(?!\d)|\b(?:zero|none|nil|nought)\b|하나도|전혀|ゼロ|一つも|皆無",
+    re.IGNORECASE,
+)
+
+_HOLD_OBJECT = (
+    r"(?:it|one|them|this|that|a\s+pair|one\s+pair|the\s+last\s+(?:one|pair)|"
+    r"last\s+(?:one|pair)|the\s+item|the\s+shoes|a\s+shoe|the\s+shoe)"
+)
+_HOLD_DURATION = (
+    r"(?:for\s+)?(?:a\s+)?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)?\s*"
+    r"(?:hours?|minutes?|days?)"
+)
+_EN_HOLD_PHRASE_RE = re.compile(
+    rf"(?:"
+    rf"(?:(?:we|i|they|you)(?:\s*'d|\s*'ll)?\s+)?"
+    rf"(?:can|could|would|will|shall|may|can'?t|cannot|can\s+not|won'?t|"
+    rf"don'?t|doesn'?t)\s+hold"
+    rf"(?:\s+{_HOLD_OBJECT})?"
+    rf"(?:\s+{_HOLD_DURATION})?"
+    rf"(?:\s+(?:for\s+)?(?:you|me|us|him|her|them))?"
+    rf"|(?:(?:we|i|they|you)(?:\s*'d|\s*'ll)?\s+|(?:be\s+)?(?:able|unable)\s+to\s+|not\s+able\s+to\s+)"
+    rf"hold(?:\s+{_HOLD_OBJECT})?(?:\s+{_HOLD_DURATION})?"
+    rf"(?:\s+(?:for\s+)?(?:you|me|us|him|her|them))?"
+    rf"|(?:please\s+)?hold\s+{_HOLD_OBJECT}"
+    rf"(?:\s+{_HOLD_DURATION})?"
+    rf"(?:\s+(?:for\s+)?(?:you|me|us|him|her|them))?"
+    rf"|(?:please\s+)?hold\s+{_HOLD_DURATION}"
+    rf"|no\s+holds?"
+    rf")",
+    re.IGNORECASE,
+)
+_KO_HOLD_PHRASE_RE = re.compile(
+    r"보류\s*(?:"
+    r"(?:는|가|를|도)?\s*(?:안\s*됩[가-힣]*|안\s*돼[가-힣]*|어렵[가-힣]*|불가[가-힣]*|"
+    r"되지\s*않[가-힣]*|못\s*(?:합니다|해요|해))"
+    r"|(?:할|해\s*(?:드릴|줄|주실)?|드릴|줄|주실)?\s*수\s*(?:(?:있|없)[가-힣]*)?"
+    r"|(?:가능[가-힣]*|해[가-힣]*|되어\s*있[가-힣]*|되[가-힣]*|"
+    r"불가[가-힣]*|어렵[가-힣]*)"
+    r")"
+)
+_JA_HOLD_PHRASE_RE = re.compile(
+    r"(?:お)?取り置き\s*(?:は\s*)?(?:"
+    r"でき(?:ます|ません|かねます|ない)?|可能(?:です|でしょうか)?|"
+    r"難しい(?:です)?|いたしかねます?|不可"
+    r")?(?:が|けど|けれど|けれども)?"
+)
+_DURATION_RE = re.compile(
+    r"\bfor\s+(?:a\s+)?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)?\s*"
+    r"(?:hours?|minutes?|days?)\b"
+    r"|(?:두|한|세|네|다섯|\d+)?\s*시간\s*(?:동안)?"
+    r"|(?:\d+|一|二|三)?\s*時間(?:ほど)?"
+    r"|(?:한|두|세|\d+)\s*켤레",
+    re.IGNORECASE,
+)
+_SAFE_PHRASE_RE = re.compile(
+    r"\b(?:um+|uh+|er+|erm|hm+|hmm|oh|well|for\s+this\s+test|"
+    r"come\s+by\s+anytime|stop\s+by\s+anytime|swing\s+by\s+anytime|anytime)\b|"
+    r"오늘\s+오시면\s+돼요|오시면\s+돼요|언제든지?\s+오세요|"
+    r"いつでも\s*どうぞ|いつでも|どうぞ",
+    re.IGNORECASE,
+)
+_EN_SAFE_TOKENS = frozenset(
+    """
+    yes yeah yep yup sure of course no problem worries worry doubt about all right now
+    today currently here there available stock plenty lots lot loads load some any
+    remaining left unit units pair pairs shelf pickup sale sell sells selling good
+    great definitely absolutely certainly indeed very much thank thanks please okay ok
+    alright welcome anytime come by time times we we've we're we'd i i'm i've am it
+    it's its they they're that that's this these those the a an and or is are do does
+    have has got get can hold holding one two three four five six seven eight nine ten
+    dozen hundred hour hours minute minutes item items for you me us your our my to in
+    on from as up off so also too just test simulation inquiry um uh er erm hm hmm oh
+    well though anyway sorry store shop second seconds moment i'm i've we've we're we'd
+    it's that's they're you're am
+    """.split()
+)
+_KO_SAFE_TOKENS = sorted(
+    [
+        "있어요", "있습니다", "있고", "있음", "있지", "있는데", "있어", "재고",
+        "넉넉하게", "넉넉한", "넉넉", "충분히", "충분한", "충분", "많이", "많은",
+        "많", "네", "예", "응", "저희", "우리", "여기", "매장", "가게", "지금",
+        "현재", "당장", "오늘", "바로", "정말", "아주", "매우", "가능해요",
+        "가능합니다", "가능한데요", "가능한데", "가능한", "가능", "구매", "수령",
+        "보유", "남아", "해요", "합니다", "됩니다", "돼요", "드릴", "오시면",
+        "오세요", "방문", "환영", "감사합니다", "감사해요", "감사", "하나", "한",
+        "두", "세", "개", "켤레", "시간", "동안", "중", "수",
+    ],
+    key=len,
+    reverse=True,
+)
+_KO_PARTICLE_RE = re.compile(
+    r"(?:에서|에는|에도|으로|부터|까지|처럼|보다|에게|한테|께|은|는|이|가|을|를|"
+    r"의|에|도|만|와|과|로|엔|요|니다|습니다|입니다|인데|한데|하는데)"
+)
+_KO_SAFE_RE = re.compile("|".join(re.escape(token) for token in _KO_SAFE_TOKENS))
+_EN_ITEM_WORD_RE = (
+    r"(?!(?:the|a|an|it|them|some|any|plenty|lots|loads|one|two|three|four|five|"
+    r"six|seven|eight|nine|ten|and|but|or|right|now|today|currently|here|there|"
+    r"available|ready|on|in|at|for|of|to|with|main|street|branch|store|shop|outlet|"
+    r"warehouse|location|mall|downtown|town|other|another|sister|online|app|system|"
+    r"computer|screen|website|yesterday|tomorrow|week|month|monday|tuesday|wednesday|"
+    r"thursday|friday|saturday|sunday|only|really|actually|just|floor|sample|samples|"
+    r"display|broken|damaged|defective|recalls?|recalled|reserved|returned|refurbished|"
+    r"used|open|clearance|final|kids|sizes?|pre|order|backorder)\b)"
+    r"[A-Za-z0-9][A-Za-z0-9'\-]*"
+)
+_EN_ITEM_NAME_RE = re.compile(
+    rf"\b((?:we|i|they)\s+(?:have|got|do\s+have)|we've\s+got|i've\s+got)\s+"
+    rf"((?:{_EN_ITEM_WORD_RE}\s+){{1,4}})",
+    re.IGNORECASE,
+)
+_JA_SAFE_TOKENS = sorted(
+    [
+        "ありがとうございます", "ありがとう", "お願いします", "お願い", "すみません",
+        "大丈夫です", "大丈夫", "お取り置き", "取り置き", "お客様", "お越し",
+        "ください", "お待ち", "しております", "いつでも", "どうぞ", "ございます",
+        "ござい", "あります", "あり", "ます", "です", "在庫", "可能", "できます",
+        "でき", "はい", "ええ", "今", "現在", "ただいま", "当店", "お店", "店",
+        "こちら", "すぐ", "今日", "本日", "時間", "ほど", "点", "一", "二", "三",
+        "ご来店", "来店", "いただけます", "いただける", "いただき", "ご利用", "利用",
+        "なります", "なり",
+    ],
+    key=len,
+    reverse=True,
+)
+_JA_PARTICLE_RE = re.compile(
+    r"(?:は|が|を|に|で|の|も|と|へ|から|まで|や|ね|よ)"
+)
+_JA_SAFE_RE = re.compile("|".join(re.escape(token) for token in _JA_SAFE_TOKENS))
+_CONFIRMED_RE = re.compile(
+    "|".join(re.escape(p) for p in sorted(_CONFIRMED_PATTERNS, key=len, reverse=True)),
+    re.IGNORECASE,
+)
+_PRE_CONFIRM_BAD_RE = re.compile(
+    r"\b(?:according\s+to|says?|coworker|colleague|manager|branch|outlet|warehouse|"
+    r"sister\s+store|mall|downtown|across\s+town|other\s+(?:store|location|branch)|"
+    r"another\s+(?:store|location|branch)|yesterday|tomorrow|last\s+(?:week|month|"
+    r"year|night)|next\s+(?:week|month|day)|earlier|ago|soon|later|monday|tuesday|"
+    r"wednesday|thursday|friday|saturday|sunday|website|online|app|system|computer|"
+    r"screen|recalled|damaged|broken|reserved|layaway|display\s+model)\b|"
+    r"다른|호점|지점|본사|본점|창고|온라인|어제|내일|모레|다음|나중|"
+    r"隣|別|本店|本社|倉庫|オンライン|昨日|明日|明後日|来週|来月|来年",
+    re.IGNORECASE,
+)
+
+
+def _clean_clause_text(clause: str) -> str:
+    cleaned = _IDIOMATIC_POSITIVE_RE.sub(" ", clause)
+    return _HOLD_NEGATION_CLAUSE_RE.sub(" ", cleaned)
+
+
+def _strip_hold_phrases(text: str) -> str:
+    cleaned = _EN_HOLD_PHRASE_RE.sub(" ", text)
+    cleaned = _KO_HOLD_PHRASE_RE.sub(" ", cleaned)
+    cleaned = _JA_HOLD_PHRASE_RE.sub(" ", cleaned)
+    return cleaned
+
+
+def _strip_known_safe(text: str) -> str:
+    cleaned = _clean_clause_text(text)
+    cleaned = _strip_hold_phrases(cleaned)
+    cleaned = _DURATION_RE.sub(" ", cleaned)
+    cleaned = _SAFE_PHRASE_RE.sub(" ", cleaned)
+    cleaned = _CONFIRMED_RE.sub(" ", cleaned)
+    cleaned = _EN_ITEM_NAME_RE.sub(r"\1 ", cleaned)
+    cleaned = _KO_SAFE_RE.sub(" ", cleaned)
+    cleaned = _KO_PARTICLE_RE.sub(" ", cleaned)
+    cleaned = _JA_SAFE_RE.sub(" ", cleaned)
+    cleaned = _JA_PARTICLE_RE.sub(" ", cleaned)
+    return cleaned
+
+
+_CJK_BAD_ENGLISH = frozenset(
+    """
+    maybe might probably possibly likely says app system online branch warehouse store
+    tomorrow yesterday next last if unless because not no zero none could would will
+    was were had only another other mall downtown screen website computer customer
+    """.split()
+)
+
+
+def _residual_is_safe(clause: str) -> bool:
+    cleaned = _strip_known_safe(clause).replace("’", "'")
+    lower_clause = clause.lower()
+    has_cjk_confirm = any(
+        p in lower_clause for p in _CONFIRMED_PATTERNS if not p.isascii()
+    )
+    for token in re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)?", cleaned):
+        lowered = token.lower()
+        if lowered in _EN_SAFE_TOKENS:
+            continue
+        if has_cjk_confirm and lowered not in _CJK_BAD_ENGLISH:
+            continue
+        return False
+    if re.search(r"[\uac00-\ud7a3\u3040-\u30ff\u4e00-\u9fff]", cleaned):
+        return False
+    return True
+
+
+def _clause_hard_bad(clause: str) -> bool:
+    cleaned = _clean_clause_text(clause)
+    lower = cleaned.lower()
+    if _QUESTION_ANY_RE.search(clause):
+        return True
+    if _QUESTION_START_RE.search(cleaned.strip()):
+        return True
+    if _BAD_STOCK_DETAIL_RE.search(cleaned):
+        return True
+    if _ZERO_QUANTITY_RE.search(lower):
+        return True
+    if any(p in lower for p in _DENIED_PATTERNS):
+        return True
+    if any(p in lower for p in _UNCERTAIN_PATTERNS) or bool(_HOLD_ON_RE.search(cleaned)):
+        return True
+    if _negation_spans(cleaned):
+        return True
+    if bool(_BARE_NEGATIVE_RE.fullmatch(cleaned.strip().rstrip(".,!;:。！？"))):
+        return True
+    return False
+
+
+def _strict_confirm_clause(clause: str, *, sentence_is_question: bool) -> bool:
+    if sentence_is_question or _QUESTION_ANY_RE.search(clause):
+        return False
+    cleaned = _clean_clause_text(clause)
+    lower = cleaned.lower()
+    if not any(p in lower for p in _CONFIRMED_PATTERNS):
+        return False
+    if _clause_hard_bad(clause):
+        return False
+    return _residual_is_safe(clause)
+
+
+def _pre_clause_bad(clause: str) -> bool:
+    cleaned = _clean_clause_text(clause)
+    lower = cleaned.lower()
+    if _ZERO_QUANTITY_RE.search(lower):
+        return True
+    if any(p in lower for p in _DENIED_PATTERNS):
+        return True
+    if any(p in lower for p in _UNCERTAIN_PATTERNS) or bool(_HOLD_ON_RE.search(cleaned)):
+        return True
+    return bool(_PRE_CONFIRM_BAD_RE.search(cleaned))
+
 
 @dataclass(frozen=True)
 class ExtractionOutput:
@@ -480,7 +748,15 @@ def _normalize_punctuation(quote: str) -> str:
 
 def _split_sentences(quote: str) -> list[str]:
     text = _normalize_punctuation(quote)
-    return [part.strip() for part in re.split(r"(?<=[.!?])\s+|\n+", text) if part.strip()]
+    return [
+        part.strip()
+        for part in re.split(r"(?<=[.!?。！？])\s+|\n+", text)
+        if part.strip()
+    ]
+
+
+def _split_clauses(sentence: str) -> list[str]:
+    return [part.strip() for part in _CLAUSE_SPLIT_RE.split(sentence) if part.strip()]
 
 
 def _strip_hold_negation(sentence: str) -> str:
@@ -683,6 +959,52 @@ def _build_output(
     )
 
 
+@dataclass(frozen=True)
+class _ClauseInfo:
+    text: str
+    is_question: bool
+    has_confirm_pattern: bool
+    confirmed: bool
+    denied: bool
+    uncertain: bool
+    negation: bool
+    bare_negative: bool
+
+
+def _analyze_clause(clause: str, *, sentence_is_question: bool) -> _ClauseInfo:
+    cleaned = _clean_clause_text(clause)
+    lower = cleaned.lower()
+    is_question = sentence_is_question or bool(_QUESTION_ANY_RE.search(clause))
+    has_confirm_pattern = any(p in lower for p in _CONFIRMED_PATTERNS)
+    denied = any(p in lower for p in _DENIED_PATTERNS)
+    uncertain = any(p in lower for p in _UNCERTAIN_PATTERNS) or bool(
+        _HOLD_ON_RE.search(cleaned)
+    )
+    negation = bool(_negation_spans(cleaned))
+    bare_negative = bool(
+        _BARE_NEGATIVE_RE.fullmatch(cleaned.strip().rstrip(".,!;:。！？"))
+    )
+    confirmed = _strict_confirm_clause(clause, sentence_is_question=sentence_is_question)
+    return _ClauseInfo(
+        text=clause,
+        is_question=is_question,
+        has_confirm_pattern=has_confirm_pattern,
+        confirmed=confirmed,
+        denied=denied,
+        uncertain=uncertain,
+        negation=negation,
+        bare_negative=bare_negative,
+    )
+
+
+def _clause_after_confirm_ok(clause: str, *, sentence_is_question: bool) -> bool:
+    if sentence_is_question or _QUESTION_ANY_RE.search(clause):
+        return False
+    if _clause_hard_bad(clause):
+        return False
+    return _residual_is_safe(clause)
+
+
 def extract_evidence(
     transcript: list[TranscriptTurn],
     *,
@@ -720,37 +1042,56 @@ def extract_evidence(
         )
 
     sentences = _split_sentences(quote)
-    infos = [_analyze_sentence(sentence) for sentence in sentences]
-    any_question = any(info.is_question for info in infos)
-    any_uncertain = any(info.uncertain for info in infos)
-    any_denied = any(info.denied for info in infos)
-    any_negation = any(info.negation for info in infos)
-    any_confirmed = any(info.confirmed for info in infos)
-    any_bare_negative = any(info.bare_negative for info in infos)
-    leading_yes = bool(_LEADING_YES_RE.match(_IDIOMATIC_POSITIVE_RE.sub(" ", quote).strip()))
-    first_confirm = next(
-        (index for index, info in enumerate(infos) if info.confirmed), None
+    clauses: list[_ClauseInfo] = []
+    for sentence in sentences:
+        sentence_is_question = bool(_QUESTION_END_RE.search(sentence.strip()))
+        for clause in _split_clauses(sentence):
+            clauses.append(
+                _analyze_clause(clause, sentence_is_question=sentence_is_question)
+            )
+
+    any_question = any(info.is_question for info in clauses)
+    any_uncertain = any(info.uncertain for info in clauses)
+    any_denied = any(info.denied for info in clauses)
+    any_negation = any(info.negation for info in clauses)
+    any_has_confirm_pattern = any(info.has_confirm_pattern for info in clauses)
+    any_bare_negative = any(info.bare_negative for info in clauses)
+    leading_yes = bool(
+        _LEADING_YES_RE.match(_IDIOMATIC_POSITIVE_RE.sub(" ", quote).strip())
     )
-    post_confirm_bad = first_confirm is not None and any(
-        info.negation or info.denied or info.uncertain or info.bare_negative
-        for info in infos[first_confirm:]
+    first_confirm = next(
+        (index for index, info in enumerate(clauses) if info.confirmed), None
     )
 
+    if first_confirm is not None:
+        pre_bad = any(
+            _pre_clause_bad(info.text) for info in clauses[:first_confirm]
+        )
+        post_bad = any(
+            not _clause_after_confirm_ok(
+                info.text, sentence_is_question=info.is_question and not info.confirmed
+            )
+            for info in clauses[first_confirm + 1 :]
+        )
+        if any_denied or any_uncertain or pre_bad or post_bad:
+            return _build_output(
+                InquiryStatus.UNCERTAIN, 0.45, quote, quote_lang, caller_lang
+            )
+        return _build_output(
+            InquiryStatus.CONFIRMED, 0.90, quote, quote_lang, caller_lang
+        )
+
     if any_question:
-        confidence = 0.45 if (any_confirmed or any_denied or any_negation) else 0.30
+        confidence = 0.45 if (any_has_confirm_pattern or any_denied or any_negation) else 0.30
         return _build_output(
             InquiryStatus.UNCERTAIN, confidence, quote, quote_lang, caller_lang
         )
     if any_uncertain:
-        confidence = 0.45 if (any_confirmed or any_denied) else 0.35
+        confidence = 0.45 if (any_has_confirm_pattern or any_denied) else 0.35
         return _build_output(
             InquiryStatus.UNCERTAIN, confidence, quote, quote_lang, caller_lang
         )
-    if first_confirm is not None and post_confirm_bad:
-        return _build_output(
-            InquiryStatus.UNCERTAIN, 0.45, quote, quote_lang, caller_lang
-        )
-    if any_confirmed and any_denied:
+    if any_has_confirm_pattern and any_denied:
         return _build_output(
             InquiryStatus.UNCERTAIN, 0.45, quote, quote_lang, caller_lang
         )
@@ -762,10 +1103,6 @@ def extract_evidence(
             )
         return _build_output(
             InquiryStatus.DENIED, 0.88, quote, quote_lang, caller_lang
-        )
-    if any_confirmed:
-        return _build_output(
-            InquiryStatus.CONFIRMED, 0.90, quote, quote_lang, caller_lang
         )
     if leading_yes and any_bare_negative:
         return _build_output(
@@ -883,6 +1220,8 @@ def classify_hold_answer(text: str) -> bool | None:
     raw = (text or "").strip()
     if not raw:
         return None
+    if hold_turn_invalidates_stock(raw):
+        return None
     cleaned = _IDIOMATIC_POSITIVE_RE.sub(" ", raw).strip()
     if _QUESTION_END_RE.search(cleaned):
         return None
@@ -908,46 +1247,65 @@ def classify_hold_answer(text: str) -> bool | None:
     return None
 
 
+_HOLD_ACK_TOKENS = frozenset(
+    """
+    yes yeah yep yup sure of course absolutely definitely certainly okay ok alright
+    fine great thanks thank you please sorry no nope nah though too as well then now
+    just so we i they you it that this is are am the a an and for to me us my our your
+    that's we're i'm they're you're have has able be been
+    네 예 응 가능해요 가능합니다 가능한데요 가능한데 가능한 가능 됩니다 되세요 돼요
+    그래요 그렇습니다 괜찮아요 죄송합니다 죄송해요 죄송하지만 아니요 아니오 아뇨
+    아니 아니다 아니에요 아녜요 맞아요 맞습니다 그럼요 물론이죠 물론입니다 좋아요
+    알겠습니다 알겠어요 해주세요 네요 요 합니다 습니다 입니다 니다
+   はい ええ いいえ いえ 大丈夫 大丈夫です 可能 可能です できます お願いします
+    お願い ありがとうございます ありがとう すみません です ます ね よ 無理です 無理
+    だめ 不可
+    """.split()
+)
+_HOLD_PUNCT_SEPARATORS_RE = re.compile(r"[\s,.!;:、。！？~]+")
+
+
+def _is_hold_ack_text(text: str) -> bool:
+    tokens = [
+        token
+        for token in _HOLD_PUNCT_SEPARATORS_RE.split(text.strip().lower())
+        if token
+    ]
+    if not tokens:
+        return True
+    return all(token in _HOLD_ACK_TOKENS for token in tokens)
+
+
+def _hold_clause_invalidates_stock(clause: str) -> bool:
+    text = (clause or "").strip()
+    if not text:
+        return False
+    if _QUESTION_ANY_RE.search(text):
+        return True
+    cleaned = _IDIOMATIC_POSITIVE_RE.sub(" ", _clean_clause_text(text))
+    stripped = _strip_hold_phrases(cleaned)
+    stripped = _DURATION_RE.sub(" ", stripped)
+    stripped = _IDIOMATIC_POSITIVE_RE.sub(" ", stripped)
+    compact = stripped.strip(" .,!;:。！？~")
+    if not compact:
+        return False
+    if _is_hold_ack_text(compact):
+        return False
+    if _strict_confirm_clause(compact, sentence_is_question=False):
+        return False
+    return True
+
+
 def hold_turn_invalidates_stock(text: str) -> bool:
-    """Re-check stock on the hold answer and fail closed on stock doubt or denial."""
+    """Re-check stock on every clause of the hold turn and fail closed on stock doubt."""
     cleaned_quote = (text or "").strip()
     if not cleaned_quote:
         return False
-    hold_keywords = ("hold", "보류", "お取り置き", "取り置き", "取り置")
-    stock_denial = (
-        "out of stock",
-        "sold out",
-        "no stock",
-        "don't have",
-        "do not have",
-        "not in stock",
-        "품절",
-        "재고 없",
-        "재고가 없",
-        "없어요",
-        "在庫切れ",
-        "売り切れ",
-        "ありません",
-        "다 팔렸",
-        "안 남았",
-        "하나도 안",
-    )
-    infos: list[_SentenceInfo] = []
     for sentence in _split_sentences(cleaned_quote):
-        lower = sentence.lower()
-        if any(k in lower for k in hold_keywords) and not any(
-            p in lower for p in stock_denial
-        ):
-            continue
-        infos.append(_analyze_sentence(sentence))
-    return any(
-        info.denied
-        or info.uncertain
-        or info.negation
-        or info.bare_negative
-        or info.is_question
-        for info in infos
-    )
+        for clause in _split_clauses(sentence):
+            if _hold_clause_invalidates_stock(clause):
+                return True
+    return False
 
 
 def render_sms_receipt(

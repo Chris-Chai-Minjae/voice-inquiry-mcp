@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import re
@@ -11,6 +12,7 @@ from typing import Any
 
 from voice_inquiry_mcp.extractor import (
     ExtractionOutput,
+    _negation_spans,
     _normalize_lang_code,
     classify_hold_answer,
     extract_evidence,
@@ -377,33 +379,95 @@ class RealtimeJudgeGate:
         )
 
     @staticmethod
-    def _evidence_overlap(quote_norm: str, haystack: str) -> float:
+    def _negation_tokens(tokens: list[str]) -> Counter[str]:
+        negation_words = {
+            "not",
+            "no",
+            "never",
+            "nothing",
+            "none",
+            "nobody",
+            "nowhere",
+            "neither",
+            "nor",
+            "without",
+            "nope",
+            "nah",
+            "negative",
+            "cannot",
+            "dont",
+            "doesnt",
+            "didnt",
+            "isnt",
+            "arent",
+            "cant",
+            "wont",
+            "couldnt",
+            "wouldnt",
+            "shouldnt",
+            "havent",
+            "hasnt",
+            "hadnt",
+            "wasnt",
+            "werent",
+        }
+        return Counter(
+            token
+            for token in tokens
+            if token in negation_words or token.endswith("n't")
+        )
+
+    @classmethod
+    def _ordered_overlap(cls, quote_norm: str, haystack: str) -> tuple[float, bool]:
         if quote_norm.isascii():
             quote_tokens = re.findall(r"[a-z0-9']+", quote_norm)
             hay_tokens = re.findall(r"[a-z0-9']+", haystack)
             if len(quote_tokens) < 2:
-                return 0.0
-            hay_counts = Counter(hay_tokens)
-            matched = 0
-            for token in quote_tokens:
-                if hay_counts[token] > 0:
-                    hay_counts[token] -= 1
-                    matched += 1
-            return matched / len(quote_tokens)
+                return 0.0, True
+            if len(quote_tokens) > len(hay_tokens):
+                ratio = difflib.SequenceMatcher(
+                    None, quote_tokens, hay_tokens, autojunk=False
+                ).ratio()
+                return (
+                    ratio,
+                    cls._negation_tokens(quote_tokens)
+                    == cls._negation_tokens(hay_tokens),
+                )
+            best_ratio = 0.0
+            best_negation_ok = True
+            for start in range(0, len(hay_tokens) - len(quote_tokens) + 1):
+                window = hay_tokens[start : start + len(quote_tokens)]
+                ratio = difflib.SequenceMatcher(
+                    None, quote_tokens, window, autojunk=False
+                ).ratio()
+                if ratio > best_ratio:
+                    best_ratio = ratio
+                    best_negation_ok = cls._negation_tokens(
+                        quote_tokens
+                    ) == cls._negation_tokens(window)
+            return best_ratio, best_negation_ok
         compact = re.sub(r"\s+", "", quote_norm)
         hay_compact = re.sub(r"\s+", "", haystack)
         if len(compact) < 4:
-            return 0.0
-        quote_bigrams = [compact[i : i + 2] for i in range(len(compact) - 1)]
-        hay_counts = Counter(
-            hay_compact[i : i + 2] for i in range(len(hay_compact) - 1)
-        )
-        matched = 0
-        for gram in quote_bigrams:
-            if hay_counts[gram] > 0:
-                hay_counts[gram] -= 1
-                matched += 1
-        return matched / len(quote_bigrams)
+            return 0.0, True
+        best_ratio = 0.0
+        best_negation_ok = True
+        max_start = max(0, len(hay_compact) - len(compact))
+        for start in range(0, max_start + 1):
+            window = hay_compact[start : start + len(compact)]
+            ratio = difflib.SequenceMatcher(
+                None, compact, window, autojunk=False
+            ).ratio()
+            if ratio > best_ratio:
+                best_ratio = ratio
+                best_negation_ok = len(_negation_spans(compact)) == len(
+                    _negation_spans(window)
+                )
+        return best_ratio, best_negation_ok
+
+    @classmethod
+    def _evidence_overlap(cls, quote_norm: str, haystack: str) -> float:
+        return cls._ordered_overlap(quote_norm, haystack)[0]
 
     def _evidence_ok(self, evidence_quote: Any) -> tuple[bool, str]:
         quote_norm = _normalize_evidence_text(evidence_quote)
@@ -418,6 +482,7 @@ class RealtimeJudgeGate:
                 return False, "evidence_too_weak"
         ascii_only = quote_norm.isascii()
         best_overlap = 0.0
+        best_negation_ok = True
         for turn in self.transcript:
             haystack = _normalize_evidence_text(turn.text)
             if quote_norm == haystack:
@@ -430,10 +495,11 @@ class RealtimeJudgeGate:
                     return True, "ok"
             elif quote_norm in haystack:
                 return True, "ok"
-            best_overlap = max(
-                best_overlap, self._evidence_overlap(quote_norm, haystack)
-            )
-        if best_overlap >= 0.85:
+            overlap, negation_ok = self._ordered_overlap(quote_norm, haystack)
+            if overlap > best_overlap:
+                best_overlap = overlap
+                best_negation_ok = negation_ok
+        if best_overlap >= 0.85 and best_negation_ok:
             return True, "ok"
         return False, "evidence_mismatch"
 

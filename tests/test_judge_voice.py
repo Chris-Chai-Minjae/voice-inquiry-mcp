@@ -6,10 +6,14 @@ import pytest
 from voice_inquiry_mcp import judge_voice
 from voice_inquiry_mcp.judge_line import JUDGE_LEDGER_SALT_DEFAULT, JudgeLineConfig
 from voice_inquiry_mcp.judge_voice import (
+    CodeSpeechWhitelist,
     _ledger_salt_is_valid,
     _redact_for_log,
     _run_realtime_judge,
     await_transcript_sync,
+    gated_transcription_node,
+    gated_tts_node,
+    speech_handle_failed,
 )
 
 
@@ -20,6 +24,7 @@ from voice_inquiry_mcp.judge_voice import (
         "415.555.1212",
         "555-1212",
         "４１５－５５５－１２１２",
+        "０９０−１２３４−５６７８",
         "+1 415 555 1212",
         "010-1234-5678",
     ],
@@ -162,3 +167,196 @@ def test_judge_voice_uses_code_tts_key_guard():
     src = inspect.getsource(judge_voice)
     assert "ELEVENLABS_API_KEY is required for code-spoken lines" in src
     assert "_set_audio_input_enabled(session, False)" in src
+
+
+def test_realtime_judge_filters_model_tts_and_transcripts_to_code_lines():
+    src = inspect.getsource(judge_voice)
+    assert "def tts_node" in src
+    assert "def transcription_node" in src
+    assert "Agent.default.tts_node" in src
+    assert "gated_tts_node" in src
+    assert "gated_transcription_node" in src
+    assert '"tts_text_dropped"' in src
+    assert '"transcript_text_dropped"' in src
+
+
+@pytest.mark.asyncio
+async def test_gated_tts_node_drops_model_text_and_allows_registered_code_line():
+    whitelist = CodeSpeechWhitelist()
+    synthesized: list[str] = []
+    dropped: list[str] = []
+
+    async def fake_synthesize(chunks):
+        text = ""
+        async for chunk in chunks:
+            text += chunk
+        synthesized.append(text)
+        yield b"audio-frame"
+
+    async def model_text():
+        yield "Great, "
+        yield "you have them in stock!"
+
+    frames = [
+        frame
+        async for frame in gated_tts_node(
+            model_text(),
+            synthesize=fake_synthesize,
+            whitelist=whitelist,
+            on_dropped=dropped.append,
+        )
+    ]
+    assert frames == []
+    assert synthesized == []
+    assert dropped == ["Great, you have them in stock!"]
+
+    line = (
+        "Here is the result: Demo Store has Trail Shoes in stock "
+        "and can hold one for two hours."
+    )
+    whitelist.register(line)
+
+    async def code_text():
+        yield line
+
+    frames = [
+        frame
+        async for frame in gated_tts_node(
+            code_text(),
+            synthesize=fake_synthesize,
+            whitelist=whitelist,
+            on_dropped=dropped.append,
+        )
+    ]
+    assert frames == [b"audio-frame"]
+    assert synthesized == [line]
+    assert len(dropped) == 1
+
+
+@pytest.mark.asyncio
+async def test_gated_transcription_node_drops_model_text_and_allows_code_line():
+    whitelist = CodeSpeechWhitelist()
+    dropped: list[str] = []
+
+    async def model_text():
+        yield "Demo Store has Trail Shoes in stock."
+
+    out = [
+        chunk
+        async for chunk in gated_transcription_node(
+            model_text(),
+            whitelist=whitelist,
+            on_dropped=dropped.append,
+        )
+    ]
+    assert out == []
+    assert dropped == ["Demo Store has Trail Shoes in stock."]
+
+    line = "Thank you for your time. Goodbye!"
+    whitelist.register(line)
+
+    async def code_text():
+        yield line
+
+    out = [
+        chunk
+        async for chunk in gated_transcription_node(
+            code_text(),
+            whitelist=whitelist,
+            on_dropped=dropped.append,
+        )
+    ]
+    assert out == [line]
+    assert len(dropped) == 1
+
+
+class _FakeSpeechHandle:
+    def __init__(self, *, interrupted=False, error=None):
+        self.interrupted = interrupted
+        self._error = error
+
+    def exception(self):
+        return self._error
+
+
+def test_speech_handle_failure_detects_interruption_exception_and_tts_errors():
+    assert (
+        speech_handle_failed(
+            _FakeSpeechHandle(),
+            tts_errors_before=0,
+            tts_error_total=0,
+        )
+        is False
+    )
+    assert (
+        speech_handle_failed(
+            _FakeSpeechHandle(interrupted=True),
+            tts_errors_before=0,
+            tts_error_total=0,
+        )
+        is True
+    )
+    assert (
+        speech_handle_failed(
+            _FakeSpeechHandle(error=RuntimeError("tts failed")),
+            tts_errors_before=0,
+            tts_error_total=0,
+        )
+        is True
+    )
+    assert (
+        speech_handle_failed(
+            _FakeSpeechHandle(),
+            tts_errors_before=2,
+            tts_error_total=3,
+        )
+        is True
+    )
+
+
+class _FakeCtx:
+    def __init__(self):
+        self.deleted = 0
+
+    async def delete_room(self):
+        self.deleted += 1
+
+
+@pytest.mark.asyncio
+async def test_missing_salt_or_tts_key_hangs_up_the_room(monkeypatch, tmp_path):
+    ledger = tmp_path / "guard.json"
+    monkeypatch.setenv("JUDGE_LINE_GUARD_LEDGER", str(ledger))
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+    monkeypatch.delenv("ELEVEN_API_KEY", raising=False)
+
+    salt_ctx = _FakeCtx()
+    await _run_realtime_judge(
+        salt_ctx,
+        JudgeLineConfig(live_mode=True, ledger_salt=""),
+        "+15550101",
+    )
+    assert salt_ctx.deleted == 1
+
+    key_ctx = _FakeCtx()
+    await _run_realtime_judge(
+        key_ctx,
+        JudgeLineConfig(live_mode=True, ledger_salt="production-salt"),
+        "+15550101",
+    )
+    assert key_ctx.deleted == 1
+
+
+def test_summary_and_opening_failures_end_the_call_without_marking_summary_spoken():
+    src = inspect.getsource(judge_voice)
+    assert "opening_speech_failed" in src
+    assert "if not opening_ok:" in src
+    assert "summary_speech_failed" in src
+    summary_start = src.index("async def _speak_summary_then_farewell")
+    summary_end = src.index("async def _speak_silence_farewell_and_finish", summary_start)
+    summary_src = src[summary_start:summary_end]
+    assert summary_src.index("if not started:") < summary_src.index(
+        "gate.mark_summary_spoken()"
+    )
+    assert "finish_event.set()" in summary_src.split("gate.mark_summary_spoken()")[0]
+    assert '"code_speech_failed"' in src
+    assert 'session.on("error", _on_session_error)' in src
