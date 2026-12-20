@@ -10,6 +10,7 @@ from typing import Any
 
 from voice_inquiry_mcp.extractor import (
     ExtractionOutput,
+    _normalize_lang_code,
     extract_evidence,
     transcript_has_retraction,
     transcript_language,
