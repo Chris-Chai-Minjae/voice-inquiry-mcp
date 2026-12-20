@@ -882,6 +882,7 @@ async def _run_realtime_judge(
                 hold_valid=decision.hold_valid,
                 evidence_quote_present=bool(str(evidence_quote or "").strip()),
                 evidence_quote_chars=len(str(evidence_quote or "").strip()),
+                evidence_quote=_redact_for_log(evidence_quote),
                 stale_transcript=stale,
                 committed_turns=committed_speech_turns,
                 transcribed_turns=resolved_transcript_turns,

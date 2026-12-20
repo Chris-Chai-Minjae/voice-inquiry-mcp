@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -375,6 +376,35 @@ class RealtimeJudgeGate:
             TranscriptTurn(speaker="callee", text=clean, lang=lang)
         )
 
+    @staticmethod
+    def _evidence_overlap(quote_norm: str, haystack: str) -> float:
+        if quote_norm.isascii():
+            quote_tokens = re.findall(r"[a-z0-9']+", quote_norm)
+            hay_tokens = re.findall(r"[a-z0-9']+", haystack)
+            if len(quote_tokens) < 2:
+                return 0.0
+            hay_counts = Counter(hay_tokens)
+            matched = 0
+            for token in quote_tokens:
+                if hay_counts[token] > 0:
+                    hay_counts[token] -= 1
+                    matched += 1
+            return matched / len(quote_tokens)
+        compact = re.sub(r"\s+", "", quote_norm)
+        hay_compact = re.sub(r"\s+", "", haystack)
+        if len(compact) < 4:
+            return 0.0
+        quote_bigrams = [compact[i : i + 2] for i in range(len(compact) - 1)]
+        hay_counts = Counter(
+            hay_compact[i : i + 2] for i in range(len(hay_compact) - 1)
+        )
+        matched = 0
+        for gram in quote_bigrams:
+            if hay_counts[gram] > 0:
+                hay_counts[gram] -= 1
+                matched += 1
+        return matched / len(quote_bigrams)
+
     def _evidence_ok(self, evidence_quote: Any) -> tuple[bool, str]:
         quote_norm = _normalize_evidence_text(evidence_quote)
         if not quote_norm:
@@ -387,6 +417,7 @@ class RealtimeJudgeGate:
             if not exact_turn:
                 return False, "evidence_too_weak"
         ascii_only = quote_norm.isascii()
+        best_overlap = 0.0
         for turn in self.transcript:
             haystack = _normalize_evidence_text(turn.text)
             if quote_norm == haystack:
@@ -399,6 +430,11 @@ class RealtimeJudgeGate:
                     return True, "ok"
             elif quote_norm in haystack:
                 return True, "ok"
+            best_overlap = max(
+                best_overlap, self._evidence_overlap(quote_norm, haystack)
+            )
+        if best_overlap >= 0.85:
+            return True, "ok"
         return False, "evidence_mismatch"
 
     def _latest_non_answer(self) -> bool:

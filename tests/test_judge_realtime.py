@@ -653,6 +653,24 @@ def test_weak_evidence_quote_is_rejected():
     assert exact.final_status == InquiryStatus.CONFIRMED
 
 
+def test_evidence_check_tolerates_minor_asr_differences():
+    transcript = (
+        "I know, um, hi, just, you know, calling on behalf of Bindlibot as an AI assistant. "
+        "I should mention this is strictly a test simulation, not a real store inquiry, "
+        "but, um, for this test, yes, we have it in stock and ready for pickup today."
+    )
+    model_quote = (
+        "Oh, um, hi, just, you know, calling on behalf of Bindlebutt as an AI assistant. "
+        "I should mention this is strictly a test simulation, not a real store inquiry, "
+        "but, um, for this test, yes, we have it in stock and ready for pickup today."
+    )
+    gate = RealtimeJudgeGate(JudgeLineConfig(live_mode=True, item="Trail Shoes"))
+    gate.record_callee_turn(transcript, language="en-US")
+    decision = gate.record_stock_result("confirmed", model_quote, True)
+    assert decision.final_status == InquiryStatus.CONFIRMED
+    assert decision.gate_reason == "agreed"
+
+
 @pytest.mark.parametrize(
     "turns",
     [
