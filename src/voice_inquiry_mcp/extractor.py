@@ -402,7 +402,7 @@ def _analyze_sentence(
     uncertain = any(p in lower for p in _UNCERTAIN_PATTERNS) or bool(
         _HOLD_ON_RE.search(positive_text)
     )
-    if unpunctuated_long and confirmed:
+    if confirmed:
         negation = _negation_after_first_confirmation(positive_text, lower)
     else:
         negation = bool(_NEGATION_RE.search(positive_text)) or _has_korean_an_negation(

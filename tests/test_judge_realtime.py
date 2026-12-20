@@ -480,3 +480,22 @@ def test_unpunctuated_not_in_stock_stays_uncertain_and_never_confirms():
     decision = gate.record_stock_result("confirmed", transcript, True)
     assert decision.final_status == InquiryStatus.UNCERTAIN
     assert decision.agreement is False
+
+
+def test_realtime_evidence_quote_with_period_only_after_assistant_confirms():
+    quote = (
+        "I know, um, hi, just, you know, calling on behalf of Bindlibut as an AI "
+        "assistant. I should mention this is strictly a test simulation, not a real "
+        "store inquiry, but, um, for this test, yes, we have it in stock and ready "
+        "for pickup today."
+    )
+    out = extract_evidence(
+        [TranscriptTurn(speaker="callee", text=quote, lang="en-US")],
+        caller_lang="en-US",
+    )
+    assert out.status == InquiryStatus.CONFIRMED
+    gate = RealtimeJudgeGate(JudgeLineConfig(live_mode=True, item="Trail Shoes"))
+    gate.record_callee_turn(quote, language="en-US")
+    decision = gate.record_stock_result("confirmed", quote, True)
+    assert decision.final_status == InquiryStatus.CONFIRMED
+    assert decision.agreement is True
