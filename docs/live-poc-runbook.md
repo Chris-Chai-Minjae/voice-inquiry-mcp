@@ -145,7 +145,7 @@ Real phone numbers, trunk/dispatch/agent IDs, and the project SIP URI are kept o
 | `voice-inquiry-mcp` | `<LIVEKIT_INQUIRY_AGENT_ID>` | `us-east` | Judge mode on inbound calls; loopback inquiry initiator when dispatched with `mode=loopback`; branches on the SIP caller attribute |
 | `voice-inquiry-sandbox-ivr` | `<LIVEKIT_SANDBOX_AGENT_ID>` | `us-east` | Mock store IVR when the SIP caller is `<OUTBOUND_CALLER_NUMBER>`; otherwise inactive |
 
-The judge agent runs a LiveKit Inference realtime model (`openai/gpt-realtime-2.1`, voice `marin`, speed `1.08`, minimal reasoning, near-field noise reduction) with `ServerVad` (threshold `0.55`, prefix padding `260 ms`, silence `250 ms`, barge-in enabled) and `gpt-4o-mini-transcribe` input transcription with auto-detected language. The mock store IVR keeps the deterministic `SandboxIvrStateMachine` voice path; the loopback keeps `LoopbackInquiryFlow`.
+The judge agent runs a LiveKit Inference realtime model (`openai/gpt-realtime-2.1`, voice `marin`, speed `1.08`, minimal reasoning, near-field noise reduction) with `ServerVad` (threshold `0.55`, prefix padding `260 ms`, silence `250 ms`, barge-in enabled) and `gpt-4o-mini-transcribe` input transcription with auto-detected language. All fixed lines (the AI-assistant disclosure and opening stock question, one re-ask, the localized hold question, the gated one-sentence summary, and the localized goodbye) are spoken verbatim from code with ElevenLabs TTS via `session.say`; the realtime model's own audio output is dropped and tool results return `ToolResult(reply_required=False)`, so the model cannot speak a free-form result reply. The mock store IVR keeps the deterministic `SandboxIvrStateMachine` voice path; the loopback keeps `LoopbackInquiryFlow`.
 
 Live mode is opt-in. The code default remains `dry_run=True` (`JUDGE_LINE_LIVE_MODE` unset); deployment uses `JUDGE_LINE_LIVE_MODE=true` as a LiveKit Cloud agent secret.
 
@@ -215,13 +215,14 @@ Dispatch rules cannot filter on caller ID, so both deployed agents receive the i
 
 Once PSTN activation is verified, the judge flow is:
 
-1. The app checks caps/auth before starting the realtime model. On a blocked call it uses the short unavailable message and disconnects.
-2. Input audio is held detached while the app speaks the fixed AI-assistant disclosure and stock question in English, then the realtime model follows the clerk's language (English, Korean, or Japanese). Language is auto-detected; there is no DTMF menu.
-3. The model asks naturally about Trail Shoes stock, and if confirmed asks for a two-hour hold. `ServerVad` has barge-in enabled so the clerk can talk over the agent.
-4. Greetings, preambles, or a question back get a natural re-ask from the realtime model; they never end the call.
-5. The model records its outcome with `record_stock_result(status, evidence_quote, hold)`. Code cross-checks that tool result with the rule-based extractor (the P0 fixes above): `confirmed` is allowed only when both agree, and any disagreement, retraction, hedge, or question becomes `uncertain`. The app speaks the one-sentence summary from the gated result, not from free model text; the model then says a short goodbye and calls `finish_call`.
-6. Structured per-call logs record state transitions, each callee turn's extraction status/confidence, tool results, the gate decision, the spoken summary, and the end reason, using only the salted caller hash and no phone numbers.
-7. Step 7 silence/20-second no-answer and hard 5-minute caps remain enforced in code; the cap decision is unchanged.
+1. The app checks caps/auth and the ledger salt before starting the realtime model. On a blocked call it uses the short unavailable message and disconnects. If `JUDGE_LINE_LEDGER_SALT` is unset or equals the public default, the judge refuses to start and logs `ledger_salt_missing_or_default`.
+2. Input audio is held detached while the app speaks the fixed AI-assistant disclosure and stock question verbatim from code with TTS. Language is auto-detected from the clerk's transcription (English, Korean, or Japanese); there is no DTMF menu.
+3. The realtime model follows the clerk's language, records outcomes with `record_stock_result(status, evidence_quote, hold)`, and never speaks a result itself: its audio output is dropped, tool results return `reply_required=False`, and the app speaks every fixed line via `session.say`. After confirmed stock the app speaks the localized hold question; `ServerVad` has barge-in enabled so the clerk can talk over the agent.
+4. Greetings, preambles, or a question back get one code-enforced re-ask (the fixed stock question, no summary); a second non-answer ends the call with the uncertain summary. The model cannot hang up on a non-answer.
+5. Code cross-checks the tool result with the rule-based extractor (clause-scoped pre-confirmation negation, hold turns excluded from stock extraction unless they carry stock denial/doubt). `confirmed` is allowed only when both agree; disagreement, retraction, hedge, or question becomes `uncertain`. Before gating, the app waits until every committed user turn has a transcript; a timeout fails closed to `uncertain` (`stale_transcript`). Clear hold answers (including bare "Yes", "Sure", "네", "はい") count as hold agreed; a bare yes never confirms stock by itself.
+6. The app speaks the gated one-sentence summary verbatim from code with input audio disabled so it cannot be interrupted, marks `summary_spoken` only after playout, logs `summary_verbatim` against the gated string, speaks the fixed localized goodbye, and hangs up. `finish_call` refuses (`ok: false`) until a gated summary was spoken unless the call is near the 5-minute cap.
+7. Structured per-call logs record state transitions, each callee turn's extraction status/confidence, tool results (with the redacted evidence quote), the gate decision, code speech, `summary_spoken`, assistant speech items (flagging any ungated stock claim), and the end reason, using only the salted caller hash. Phone-number redaction masks parenthesised, dotted, 7-digit and full-width numbers.
+8. The 20-second silence timeout speaks a polite localized goodbye and hangs up in code; the 5-minute cap is measured from call start (including the opening).
 
 Cost estimate per minute (model inference only): realtime `gpt-realtime-2.1` `$0.0676/min` + `gpt-4o-mini-transcribe` about `$0.003/min` = about `$0.0706/min`, against the old ElevenLabs pipeline (Scribe STT about `$0.0037/min` + Turbo v2.5 TTS about `$0.0375/min` at ~750 characters/min) = about `$0.0412/min`: about `$0.0294/min` more (about 71%), or about `$0.020` more for a 41-second call. The realtime model is billed through LiveKit Inference credits; the old figure depends on spoken characters.
 
@@ -229,8 +230,9 @@ Enforced in code:
 
 | Cap | Implementation |
 | --- | --- |
-| Max 5 minutes per call | `JudgeLineConfig.max_call_seconds` clamped to `<= 300`; inbound trunk `max_call_duration=300 s`; judge/loopback loops stop at the deadline; SIP participant request carries the same `max_call_duration` |
-| Silence timeout | `JUDGE_LINE_SILENCE_TIMEOUT_SEC` default 20 s (clamped 5–120 s) with a polite localized farewell before hangup |
+| Max 5 minutes per call | `JudgeLineConfig.max_call_seconds` clamped to `<= 300`; inbound trunk `max_call_duration=300 s`; the realtime judge deadline starts at call start (opening included); judge/loopback loops stop at the deadline; SIP participant request carries the same `max_call_duration` |
+| Silence timeout | `JUDGE_LINE_SILENCE_TIMEOUT_SEC` default 20 s (clamped 5–120 s); the realtime judge loop speaks the localized code farewell via TTS and hangs up after 20 s of no activity |
+| Ledger salt | `JUDGE_LINE_LEDGER_SALT` must be set to a non-default value; `JudgeLineConfig.from_env()` has no public fallback and the realtime judge refuses to start if the salt is unset or the public default |
 | Per-caller daily limit | `JudgeLineGuard` default `3` calls per normalized caller number per UTC day (`JUDGE_LINE_PER_CALLER_DAILY_LIMIT`); 10-digit US keys normalize to E.164 |
 | Global daily cap | `JudgeLineGuard` default `40` calls per UTC day (`JUDGE_LINE_GLOBAL_DAILY_LIMIT`) |
 | Cross-job persistence | Guard counts live in a lock-protected JSON ledger (`JUDGE_LINE_GUARD_LEDGER`, default `/tmp/voice-inquiry-judge-guard.json`) keyed by salted SHA-256 caller hashes (`JUDGE_LINE_LEDGER_SALT`), shared by separate job processes on the live agent instance; the day rolls at UTC midnight |
@@ -254,11 +256,14 @@ Current blocker: Twilio returns **32203 Call blocked by Twilio, Phone number is 
 
 | Check | Result |
 | --- | --- |
-| `python3 -m pytest -q` | 413 passed (includes the 152-case adversarial table) |
-| Realtime judge WebRTC, long real-call answer | Fixed opening, natural hold question, gated confirmed one-sentence summary, goodbye; tool + extractor agreed |
-| Realtime judge WebRTC, "Hi there" then answer | Natural re-ask, hold question, gated confirmed summary, goodbye |
-| Realtime judge WebRTC, "Yes." then "Actually no, it is sold out." | Hold question, then retraction downgraded to uncertain (never confirmed) |
-| Realtime judge WebRTC, Korean caller | Korean natural hold re-ask, Korean gated confirmed summary, Korean goodbye |
+| `python3 -m pytest -q` | 604 passed, 1 skipped (includes the 152-case R1 table, 129-case held-out table, and 21-case pre-negation table) |
+| Realtime judge WebRTC, long real-call answer | Fixed opening, fixed hold question (confirmed + hold required), code-spoken gated confirmed summary, fixed goodbye; tool + extractor agreed; `summary_verbatim=true` if model audio dropped |
+| Realtime judge WebRTC, "Hi there" then answer | One code re-ask (`non_answer_reask`), hold question, gated confirmed summary, goodbye |
+| Realtime judge WebRTC, "Yes." then "Actually no, it is sold out." | Hold question after the bare yes, then retraction downgraded to uncertain (never confirmed) |
+| Realtime judge WebRTC, "It isn't in stock." | Gated uncertain summary, never confirmed |
+| Realtime judge WebRTC, Korean caller | Korean hold question, Korean gated confirmed summary, Korean goodbye |
+| Realtime judge WebRTC, bare "Yes." to hold question | Hold agreed, gated confirmed summary ("can hold one for two hours"), goodbye |
+| Realtime judge WebRTC, 20 s silence | Code-spoken goodbye after `silence_timeout_sec=20.0`, `end_reason=silence_timeout` |
 | Mock store agent E2E over WebRTC | ARS `1 → 2`, hold prompt, human greeting, confirmed answer, farewell; transcript verified |
 | Per-caller daily cap E2E (same caller, 4 calls) | Calls 1–3 spoke the language menu; call 4 spoke the blocked message and disconnected |
 | PSTN loopback + recording | **Blocked, not verified** — Twilio error 32203 (missing US Business Profile); origination and loopback-only recording are set; no recording exists |
