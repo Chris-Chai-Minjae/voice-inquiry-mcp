@@ -16,7 +16,14 @@ from pathlib import Path
 from typing import Any, Callable, Literal
 
 from voice_inquiry_mcp.etiquette import EtiquetteGate, HangupDecision
-from voice_inquiry_mcp.extractor import ExtractionOutput, extract_evidence, render_sms_receipt
+from voice_inquiry_mcp.extractor import (
+    ExtractionOutput,
+    downgrade_to_uncertain,
+    extract_evidence,
+    hold_turn_invalidates_stock,
+    is_non_answer_reply,
+    render_sms_receipt,
+)
 from voice_inquiry_mcp.hold_detector import HoldDetector, HoldTransition
 from voice_inquiry_mcp.ivr import IvrDecision, IvrNavigator
 from voice_inquiry_mcp.models import (
@@ -292,6 +299,11 @@ class JudgeLineGuard:
 
     def _ledger_key(self, caller_key: str) -> str:
         return hashlib.sha256(f"{self.ledger_salt}:{caller_key}".encode("utf-8")).hexdigest()
+
+    def caller_hash(self, caller_number: str | None) -> str:
+        """Return the salted ledger key for logging, never the phone number."""
+        key = self._caller_key(caller_number)
+        return self._ledger_key(key) if key else ""
 
     def _roll_day(self, now: float) -> None:
         key = self._day_key(now)
@@ -697,8 +709,10 @@ class JudgeFlowUpdate:
     suppress_speech: bool = False
     resumed: bool = False
     waiting: bool = False
+    reprompt: bool = False
     dtmf_digit: str | None = None
     hold_transition: HoldTransition | None = None
+    extraction: ExtractionOutput | None = None
     call_result: CallResult | None = None
     hangup: HangupDecision | None = None
 
@@ -837,6 +851,8 @@ class JudgeLineFlow:
         self.call_result: CallResult | None = None
         self.hangup_decision: HangupDecision | None = None
         self.language_choice: LanguageChoice | None = None
+        self.spoken_summary: str | None = None
+        self.end_reason: str = ""
 
     def remaining_seconds(self, *, now: float | None = None) -> float:
         moment = self._clock() if now is None else float(now)
@@ -908,6 +924,7 @@ class JudgeLineFlow:
             text = self.script.summary_denied
         else:
             text = self.script.summary_uncertain
+        self.spoken_summary = text
         self.stage = JudgeStage.AWAIT_SUMMARY_PLAYBACK
         return JudgePrompt(kind="summary", text=text, lang=self.lang, stage=self.stage)
 
@@ -978,25 +995,36 @@ class JudgeLineFlow:
 
         if self.stage == JudgeStage.AWAIT_ITEM_ANSWER:
             turn = self._append_callee_turn(clean, ts_ms)
-            if _looks_like_greeting(clean):
+            extraction = extract_evidence([turn], caller_lang=self.lang)
+            if is_non_answer_reply(clean, extraction):
                 self._non_answer_count += 1
                 if self._non_answer_count == 1:
+                    prompt = JudgePrompt(
+                        kind="ask_item",
+                        text=self.script.ask_item,
+                        lang=self.lang,
+                        stage=self.stage,
+                    )
                     return JudgeFlowUpdate(
                         stage=self.stage,
-                        waiting=True,
+                        prompt=prompt,
+                        reprompt=True,
                         hold_transition=hold_tx,
+                        extraction=extraction,
                     )
-                self._item_extraction = extract_evidence([], caller_lang=self.lang)
+                self._item_extraction = extraction
                 prompt = self._summary_prompt()
                 return JudgeFlowUpdate(
                     stage=self.stage,
                     prompt=prompt,
                     hold_transition=hold_tx,
+                    extraction=extraction,
                     call_result=self.call_result,
                 )
+            self._non_answer_count = 0
             self._item_turn = turn
-            self._item_extraction = extract_evidence([turn], caller_lang=self.lang)
-            if self._item_extraction.status == InquiryStatus.CONFIRMED:
+            self._item_extraction = extraction
+            if extraction.status == InquiryStatus.CONFIRMED:
                 self.stage = JudgeStage.AWAIT_HOLD_ANSWER
                 prompt = JudgePrompt(
                     kind="ask_hold",
@@ -1008,24 +1036,35 @@ class JudgeLineFlow:
                     stage=self.stage,
                     prompt=prompt,
                     hold_transition=hold_tx,
+                    extraction=extraction,
                 )
             prompt = self._summary_prompt()
             return JudgeFlowUpdate(
                 stage=self.stage,
                 prompt=prompt,
                 hold_transition=hold_tx,
+                extraction=extraction,
                 call_result=self.call_result,
             )
 
         if self.stage == JudgeStage.AWAIT_HOLD_ANSWER:
             turn = self._append_callee_turn(clean, ts_ms)
             self._hold_turn = turn
+            hold_extraction = extract_evidence(
+                [turn],
+                caller_lang=self.lang,
+                allow_bare_affirmative=False,
+            )
             self.hold_allowed = _hold_allowed(clean)
+            if hold_turn_invalidates_stock(clean):
+                self._item_extraction = downgrade_to_uncertain(hold_extraction)
+                self.hold_allowed = False
             prompt = self._summary_prompt()
             return JudgeFlowUpdate(
                 stage=self.stage,
                 prompt=prompt,
                 hold_transition=hold_tx,
+                extraction=hold_extraction,
                 call_result=self.call_result,
             )
 
@@ -1050,6 +1089,7 @@ class JudgeLineFlow:
         decision = gate.can_end_call()
         self.etiquette = gate
         self.hangup_decision = decision
+        self.end_reason = "completed"
         self.stage = JudgeStage.ENDED
         if self.call_result is not None:
             self.call_result = self._finalize_call_result(self.call_result, decision, now=now)
@@ -1062,6 +1102,7 @@ class JudgeLineFlow:
         gate.record_agent_turn(self.script.blocked, playback_completed=True)
         decision = gate.can_end_call()
         self.hangup_decision = decision
+        self.end_reason = "blocked_guard_or_ledger"
         self.stage = JudgeStage.ENDED
         return decision
 

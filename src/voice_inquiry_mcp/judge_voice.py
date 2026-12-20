@@ -21,6 +21,7 @@ from voice_inquiry_mcp.judge_line import (
     JudgeLineConfig,
     JudgeLineFlow,
     JudgeLineGuard,
+    JudgeStage,
     LoopbackInquiryFlow,
     build_judge_script,
     caller_from_sip_attributes,
@@ -282,6 +283,70 @@ async def _run_loopback_inquiry(
         raise
 
 
+def _log_judge_event(judge_event: str, caller_hash: str, **fields: Any) -> None:
+    payload: dict[str, Any] = {
+        "judge_event": judge_event,
+        "caller_hash": caller_hash,
+    }
+    payload.update(fields)
+    logger.info("judge call event", extra=payload)
+
+
+def _log_stage(
+    flow: JudgeLineFlow,
+    caller_hash: str,
+    from_stage: str,
+    *,
+    judge_event: str = "state_transition",
+    **fields: Any,
+) -> None:
+    _log_judge_event(
+        judge_event,
+        caller_hash,
+        from_stage=from_stage,
+        to_stage=flow.stage.value,
+        **fields,
+    )
+
+
+def _log_extraction(flow: JudgeLineFlow, caller_hash: str, update: Any) -> None:
+    extraction = getattr(update, "extraction", None)
+    if extraction is None:
+        return
+    _log_judge_event(
+        "extraction",
+        caller_hash,
+        turn=sum(1 for turn in flow.transcript if turn.speaker == "callee"),
+        status=extraction.status.value,
+        confidence=extraction.confidence,
+        stage=flow.stage.value,
+    )
+
+
+def _log_final(
+    flow: JudgeLineFlow,
+    caller_hash: str,
+    *,
+    end_reason: str,
+    final_status: str | None = None,
+    summary_text: str | None = None,
+) -> None:
+    if final_status is None:
+        final_status = flow.call_result.status.value if flow.call_result else "no_result"
+    if summary_text is None:
+        summary_text = flow.spoken_summary
+    _log_judge_event(
+        "final_result",
+        caller_hash,
+        final_status=final_status,
+        summary_text=summary_text,
+        summary_played=flow.stage
+        in (JudgeStage.AWAIT_FAREWELL_PLAYBACK, JudgeStage.ENDED),
+        end_reason=end_reason,
+        stage=flow.stage.value,
+    )
+
+
 async def _run_judge_mode(
     ctx: Any,
     config: JudgeLineConfig,
@@ -295,22 +360,42 @@ async def _run_judge_mode(
         ledger_salt=config.ledger_salt,
     )
     guard.initialize_ledger()
+    caller_hash = guard.caller_hash(caller_number)
+    _log_judge_event(
+        "call_start",
+        caller_hash,
+        live_mode=config.live_mode,
+        max_call_seconds=config.max_call_seconds,
+        silence_timeout_sec=config.silence_timeout_sec,
+    )
     flow = JudgeLineFlow(caller_number=caller_number, config=config, guard=guard)
     opening = flow.start()
     if not flow.authorized:
+        _log_stage(flow, caller_hash, "init")
+        _log_judge_event("guard_denied", caller_hash, reason=flow.blocked_reason)
         voice = LiveVoiceCall(ctx, config, tts_only=True)
         await voice.start()
         try:
             await voice.say(opening.text)
             decision = flow.on_blocked_playback_completed()
             await asyncio.sleep(decision.wait_sec)
+            _log_stage(flow, caller_hash, "blocked")
+            _log_final(
+                flow,
+                caller_hash,
+                end_reason="guard_denied",
+                final_status="blocked",
+                summary_text=opening.text,
+            )
         finally:
             await voice.close()
             await voice.delete_room()
         return
     voice = LiveVoiceCall(ctx, config)
     await voice.start()
+    final_logged = False
     try:
+        _log_stage(flow, caller_hash, "init")
         await voice.say(opening.text)
         loop = asyncio.get_running_loop()
         menu_deadline = loop.time() + float(config.language_menu_timeout_sec)
@@ -322,7 +407,9 @@ async def _run_judge_mode(
             if event[0] == "dtmf":
                 digit = event[1]
                 break
+        before_stage = flow.stage.value
         prompt = flow.choose_language(digit)
+        _log_stage(flow, caller_hash, before_stage, lang=flow.lang, digit=digit)
         await voice.say(prompt.text)
         last_activity = loop.time()
 
@@ -330,6 +417,12 @@ async def _run_judge_mode(
             event = await voice.wait_event(min(flow.remaining_seconds(), 1.0))
             if event is None:
                 if voice.closed.is_set():
+                    _log_final(
+                        flow,
+                        caller_hash,
+                        end_reason="participant_disconnected",
+                    )
+                    final_logged = True
                     break
                 if loop.time() - last_activity >= float(config.silence_timeout_sec):
                     gate = EtiquetteGate(lang=flow.lang)
@@ -339,14 +432,36 @@ async def _run_judge_mode(
                     decision = gate.can_end_call()
                     if decision.allowed:
                         await asyncio.sleep(decision.wait_sec)
+                    flow.end_reason = "silence_timeout"
+                    _log_final(
+                        flow,
+                        caller_hash,
+                        end_reason="silence_timeout",
+                    )
+                    final_logged = True
                     break
                 continue
             last_activity = loop.time()
             kind, text = event
             if kind != "transcript":
                 continue
+            before_stage = flow.stage.value
             update = flow.handle_callee_text(text)
+            _log_extraction(flow, caller_hash, update)
+            if flow.stage.value != before_stage:
+                _log_stage(flow, caller_hash, before_stage)
             if update.suppress_speech or update.waiting:
+                continue
+            if update.reprompt and update.prompt is not None:
+                _log_stage(
+                    flow,
+                    caller_hash,
+                    before_stage,
+                    judge_event="reprompt",
+                    prompt_kind=update.prompt.kind,
+                )
+                await voice.say(update.prompt.text)
+                last_activity = loop.time()
                 continue
             if update.resumed and update.prompt is not None:
                 await voice.say(update.prompt.text)
@@ -356,16 +471,39 @@ async def _run_judge_mode(
                 continue
             if update.prompt.kind == "summary":
                 await voice.say(update.prompt.text)
+                before_stage = flow.stage.value
                 farewell = flow.on_summary_playback_completed()
+                _log_stage(flow, caller_hash, before_stage)
                 await voice.say(farewell.text)
+                before_stage = flow.stage.value
                 decision = flow.on_farewell_playback_completed()
+                _log_stage(flow, caller_hash, before_stage)
                 await asyncio.sleep(decision.wait_sec)
+                _log_final(
+                    flow,
+                    caller_hash,
+                    end_reason=flow.end_reason or "completed",
+                )
+                final_logged = True
                 break
             await voice.say(update.prompt.text)
             last_activity = loop.time()
+        if not final_logged:
+            reason = (
+                "max_duration_timeout"
+                if flow.remaining_seconds() <= 0
+                else "voice_closed"
+            )
+            _log_final(flow, caller_hash, end_reason=reason)
+            final_logged = True
         await voice.close()
         await voice.delete_room()
     except asyncio.CancelledError:
+        _log_final(flow, caller_hash, end_reason="cancelled")
+        await voice.close()
+        raise
+    except Exception:
+        _log_final(flow, caller_hash, end_reason="error")
         await voice.close()
         raise
 

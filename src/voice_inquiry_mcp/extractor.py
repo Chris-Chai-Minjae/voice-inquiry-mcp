@@ -7,14 +7,18 @@ from dataclasses import dataclass
 
 from voice_inquiry_mcp.models import InquiryStatus, IvrStep, SipDiagnostic, TranscriptTurn
 
-# Ambiguous / hedging patterns ALWAYS force status=uncertain (never confirmed).
+# Ambiguous / hedging / non-current patterns ALWAYS force status=uncertain (never confirmed).
 _UNCERTAIN_PATTERNS = (
-    # English
+    # English hedges
     "maybe",
     "might",
     "probably",
+    "usually",
+    "normally",
     "not sure",
     "let me check",
+    "let me look",
+    "let me see",
     "check later",
     "call back",
     "next tuesday",
@@ -27,19 +31,67 @@ _UNCERTAIN_PATTERNS = (
     "possibly",
     "i think",
     "we think",
-    "usually",
-    "normally",
+    "i guess",
+    "i suppose",
+    "i believe",
+    "assume",
+    "seems like",
+    "looks like",
+    "as far as i know",
+    "pretty sure",
+    "hopefully",
+    "i hope",
+    "supposedly",
     "should be",
     "believe so",
     "can't confirm",
     "cannot confirm",
     "unable to confirm",
     "hard to say",
-    # Korean
+    "according to the system",
+    "system shows",
+    "computer says",
+    "couldn't find",
+    "can't find",
+    "shelf is empty",
+    "never mind",
+    "wait",
+    "hang on",
+    "one moment",
+    "not exactly",
+    "not really",
+    "kind of",
+    "sort of",
+    "partially",
+    "technically",
+    "different color",
+    "different colour",
+    "display model",
+    "damaged",
+    "reserved",
+    "spoken for",
+    "on hold",
+    "only one left",
+    "not out of stock",
+    "not sold out",
+    "yesterday",
+    "last week",
+    "used to",
+    "tomorrow",
+    "next week",
+    "arrives next",
+    "getting more",
+    "backorder",
+    "order it online",
+    "order online",
+    "other location",
+    "downtown store",
+    # Korean hedges / non-current / doubts
     "아마",
     "있을 수도",
     "모르겠",
     "확인해",
+    "확인 좀",
     "잘 안 들",
     "본점은 있",
     "다른 지점",
@@ -52,7 +104,23 @@ _UNCERTAIN_PATTERNS = (
     "같아요",
     "듯해요",
     "확실하지",
-    # Japanese
+    "잠시만",
+    "잠깐",
+    "기다려",
+    "말씀하세요",
+    "뭐라고요",
+    "그럴걸요",
+    "근데",
+    "어제",
+    "다음 주",
+    "주문하시면",
+    "온라인으로만",
+    "다 팔렸",
+    "안 남았",
+    "하나도 안",
+    "아니요",
+    "아니오",
+    # Japanese hedges / non-current / doubts
     "確認してみます",
     "確認します",
     "かもしれません",
@@ -68,6 +136,18 @@ _UNCERTAIN_PATTERNS = (
     "折り返し",
     "と思います",
     "かと思います",
+    "お待ちください",
+    "少々",
+    "ありがとうございます",
+    "昨日",
+    "来週",
+    "でも",
+    "売り切れました",
+    "もうない",
+    "違いました",
+    "いや",
+    "いえ",
+    "ご確認",
 )
 
 # Clear denial patterns.
@@ -84,7 +164,23 @@ _DENIED_PATTERNS = (
     "not available",
     "unavailable",
     "none left",
+    "none",
+    "nothing",
+    "ran out",
+    "all out",
+    "sold the last",
+    "zero left",
+    "zero units",
+    "0 available",
     "discontinued",
+    "not anymore",
+    "not any more",
+    "no longer",
+    "don't carry",
+    "do not carry",
+    "don't stock",
+    "never have",
+    "gone",
     # Korean
     "품절",
     "없습니다",
@@ -93,6 +189,12 @@ _DENIED_PATTERNS = (
     "매진",
     "단종",
     "다 나갔",
+    "다 팔렸",
+    "안 남았",
+    "하나도 안",
+    "못 팔",
+    "팔지 않",
+    "취급 안",
     # Japanese
     "在庫切れ",
     "売り切れ",
@@ -103,12 +205,97 @@ _DENIED_PATTERNS = (
 )
 
 _NEGATION_RE = re.compile(
-    r"(?:\b(?:not|no|never|don't|doesn't|can't|cannot|won't|isn't|aren't|neither|without)\b|"
-    r"않|못|없|아니|ない|なく|ません|かねる)",
+    r"(?:\b(?:not|no|never|don't|doesn't|can't|cannot|won't|isn't|aren't|neither|without|nope|nah|negative)\b|"
+    r"않|못|없|아니|아니요|아니오|아뇨|아니다|아니에요|아녜요|ない|なく|ません|かねる|無理|だめ|いや)",
     re.IGNORECASE,
 )
+_KOREAN_AN_NEGATION_RE = re.compile(
+    r"(?<![가-힣])안(?![가-힣])|(?<![가-힣])안(?=돼|됩|되|남|팔|있|가능)"
+)
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
-_YES_RE = re.compile(r"\byes\b|\b네\b|\bはい\b", re.IGNORECASE)
+_QUESTION_END_RE = re.compile(r"[?？]\s*[\"')\]]*\s*$")
+_HOLD_ON_RE = re.compile(r"\bhold\s+on\b", re.IGNORECASE)
+_BARE_AFFIRMATIVE_RE = re.compile(
+    r"^(?:yes|yep|yeah|yup|네|예|응|はい|ええ)[.!。！]?$",
+    re.IGNORECASE,
+)
+_BARE_NEGATIVE_RE = re.compile(
+    r"^(?:no|nope|nah|negative|never|아니요|아니오|아뇨|아니|아니다|아니에요|아녜요|"
+    r"いいえ|いえ|いや|無理|だめ)[.!。！]?$",
+    re.IGNORECASE,
+)
+_LEADING_YES_RE = re.compile(
+    r"^(?:(?:yes|yeah|yep|yup)\b|(?:네|예|응|はい|ええ)(?=\s|[,，.!。！?？]|$))",
+    re.IGNORECASE,
+)
+_IDIOMATIC_POSITIVE_RE = re.compile(
+    r"(?:no problem|not a problem(?:\s+at\s+all)?|no worries|don't worry|do not worry|"
+    r"can't believe|can not believe|couldn't believe)\b[,.!]?",
+    re.IGNORECASE,
+)
+_HOLD_NEGATION_CLAUSE_RE = re.compile(
+    r"(?:[,;]?\s*(?:but\s+|and\s+)?(?:we\s+|i\s+)?"
+    r"(?:can't|cannot|can not|unable to|not able to|no)\s+hold\b[^.!?。！？]*[.!?。！？]?)",
+    re.IGNORECASE,
+)
+_HOLD_ONLY_ACK = {
+    "no",
+    "nope",
+    "sorry",
+    "yes",
+    "sure",
+    "네",
+    "예",
+    "아니요",
+    "아니오",
+    "아뇨",
+    "はい",
+    "いいえ",
+    "いえ",
+}
+_NON_ANSWER_MARKERS = (
+    "hi there",
+    "hello",
+    "hey there",
+    "good morning",
+    "good afternoon",
+    "good evening",
+    "how can i help",
+    "who is this",
+    "who's calling",
+    "what did you need",
+    "what item",
+    "what size",
+    "are you a robot",
+    "is this a prank",
+    "a prank",
+    "test simulation",
+    "test scenario",
+    "just to clarify",
+    "to clarify",
+    "this is a test",
+    "not a real",
+    "inventory confirmation",
+    "calling on behalf",
+    "this is the shoe store",
+    "this is demo store",
+    "go ahead",
+    "one moment",
+    "hold on",
+    "hang on",
+    "just a second",
+    "wait a moment",
+    "여보세요",
+    "안녕하세요",
+    "무엇을 도와",
+    "말씀하세요",
+    "뭐라고요",
+    "잠시만",
+    "もしもし",
+    "お待ちください",
+    "少々",
+    "すみません",
+)
 
 # Clear confirmation patterns (only used when NO uncertain/denied marker is present).
 _CONFIRMED_PATTERNS = (
@@ -132,23 +319,11 @@ _CONFIRMED_PATTERNS = (
     # Japanese
     "在庫あります",
     "在庫がございます",
+    "はい、ございます",
     "ご用意できます",
     "購入可能",
     "取り置き",
-    "ございます",
 )
-
-
-def _has_confirmed(lower: str) -> bool:
-    return any(p in lower for p in _CONFIRMED_PATTERNS) or bool(_YES_RE.search(lower))
-
-
-def _has_negated_confirmation(quote: str) -> bool:
-    for sentence in _SENTENCE_SPLIT_RE.split(quote):
-        lower = sentence.lower()
-        if _has_confirmed(lower) and _NEGATION_RE.search(sentence):
-            return True
-    return False
 
 
 @dataclass(frozen=True)
@@ -160,22 +335,124 @@ class ExtractionOutput:
     follow_up_needed: bool
 
 
-def _translate_quote(quote: str, source_lang: str, target_lang: str) -> str:
-    """Lightweight deterministic summary translation for offline verification."""
+@dataclass(frozen=True)
+class _SentenceInfo:
+    text: str
+    is_question: bool
+    confirmed: bool
+    denied: bool
+    uncertain: bool
+    negation: bool
+    bare_negative: bool
+
+
+def _normalize_punctuation(quote: str) -> str:
+    return quote.replace("。", "。 ").replace("？", "？ ").replace("！", "！ ")
+
+
+def _split_sentences(quote: str) -> list[str]:
+    text = _normalize_punctuation(quote)
+    return [part.strip() for part in re.split(r"(?<=[.!?])\s+|\n+", text) if part.strip()]
+
+
+def _strip_hold_negation(sentence: str) -> str:
+    cleaned = _HOLD_NEGATION_CLAUSE_RE.sub(" ", sentence)
+    token = cleaned.strip().strip(".,!;:。！？").lower()
+    if token in _HOLD_ONLY_ACK:
+        return ""
+    return " ".join(cleaned.split())
+
+
+def _has_korean_an_negation(sentence: str) -> bool:
+    return bool(_KOREAN_AN_NEGATION_RE.search(sentence))
+
+
+def _analyze_sentence(sentence: str) -> _SentenceInfo:
+    stock_text = _strip_hold_negation(sentence)
+    positive_text = _IDIOMATIC_POSITIVE_RE.sub(" ", stock_text)
+    lower = positive_text.lower()
+    is_question = bool(_QUESTION_END_RE.search(positive_text.strip()))
+    confirmed = (not is_question) and any(p in lower for p in _CONFIRMED_PATTERNS)
+    denied = any(p in lower for p in _DENIED_PATTERNS)
+    uncertain = any(p in lower for p in _UNCERTAIN_PATTERNS) or bool(
+        _HOLD_ON_RE.search(positive_text)
+    )
+    negation = bool(_NEGATION_RE.search(positive_text)) or _has_korean_an_negation(
+        positive_text
+    )
+    bare_negative = bool(_BARE_NEGATIVE_RE.fullmatch(positive_text.strip()))
+    return _SentenceInfo(
+        text=sentence,
+        is_question=is_question,
+        confirmed=confirmed,
+        denied=denied,
+        uncertain=uncertain,
+        negation=negation,
+        bare_negative=bare_negative,
+    )
+
+
+def downgrade_to_uncertain(
+    extraction: ExtractionOutput,
+    *,
+    confidence: float = 0.45,
+) -> ExtractionOutput:
+    translated = extraction.translated_quote
+    if translated:
+        for old_prefix in (
+            "[In stock / confirmed] ",
+            "[Out of stock / denied] ",
+            "[Uncertain / needs follow-up] ",
+        ):
+            if translated.startswith(old_prefix):
+                translated = _label_for_status(InquiryStatus.UNCERTAIN) + translated[
+                    len(old_prefix) :
+                ]
+                break
+    return ExtractionOutput(
+        status=InquiryStatus.UNCERTAIN,
+        confidence=confidence,
+        evidence_quote=extraction.evidence_quote,
+        translated_quote=translated,
+        follow_up_needed=True,
+    )
+
+
+def _label_for_status(status: InquiryStatus) -> str:
+    if status == InquiryStatus.CONFIRMED:
+        return "[In stock / confirmed]"
+    if status == InquiryStatus.DENIED:
+        return "[Out of stock / denied]"
+    return "[Uncertain / needs follow-up]"
+
+
+def _translate_quote(
+    quote: str,
+    source_lang: str,
+    target_lang: str,
+    status: InquiryStatus | None = None,
+) -> str:
+    """Lightweight deterministic summary translation matching the final status."""
     if not quote:
         return ""
     src = (source_lang or "").lower()[:2]
     dst = (target_lang or "").lower()[:2]
     if src == dst or not dst:
         return quote
-    lower = quote.lower()
-    if any(p in lower for p in _UNCERTAIN_PATTERNS):
-        return f"[Uncertain / needs follow-up] {quote}"
-    if any(p in lower for p in _DENIED_PATTERNS):
-        return f"[Out of stock / denied] {quote}"
-    if _has_confirmed(lower):
-        return f"[In stock / confirmed] {quote}"
-    return quote
+    if status is not None:
+        return f"{_label_for_status(status)} {quote}"
+    info = [_analyze_sentence(s) for s in _split_sentences(quote)]
+    if any(i.uncertain or i.is_question for i in info):
+        fallback = InquiryStatus.UNCERTAIN
+    elif any(i.confirmed for i in info) and any(i.denied for i in info):
+        fallback = InquiryStatus.UNCERTAIN
+    elif any(i.denied for i in info):
+        fallback = InquiryStatus.DENIED
+    elif any(i.confirmed for i in info):
+        fallback = InquiryStatus.CONFIRMED
+    else:
+        fallback = InquiryStatus.UNCERTAIN
+    return f"{_label_for_status(fallback)} {quote}"
 
 
 def _extract_best_callee_quote(transcript: list[TranscriptTurn]) -> tuple[str, str]:
@@ -191,11 +468,28 @@ def _extract_best_callee_quote(transcript: list[TranscriptTurn]) -> tuple[str, s
     return chosen.text.strip(), chosen.lang
 
 
+def _build_output(
+    status: InquiryStatus,
+    confidence: float,
+    quote: str,
+    quote_lang: str,
+    caller_lang: str,
+) -> ExtractionOutput:
+    return ExtractionOutput(
+        status=status,
+        confidence=confidence,
+        evidence_quote=quote,
+        translated_quote=_translate_quote(quote, quote_lang, caller_lang, status),
+        follow_up_needed=status == InquiryStatus.UNCERTAIN,
+    )
+
+
 def extract_evidence(
     transcript: list[TranscriptTurn],
     *,
     caller_lang: str = "en-US",
     sip_status: int | None = 200,
+    allow_bare_affirmative: bool | None = None,
 ) -> ExtractionOutput:
     """Extract a conservative, anti-hallucination inquiry verdict from a transcript."""
     if sip_status is not None and sip_status != 200:
@@ -217,49 +511,123 @@ def extract_evidence(
             follow_up_needed=True,
         )
 
-    lower = quote.lower()
-
-    # Check uncertainty FIRST so mixed answers like "품절인데 본점은 있음",
-    # hedges like "I think we have it in stock", or negations near a
-    # confirmation phrase ALWAYS fail closed to `uncertain` (never `confirmed`).
-    has_uncertain = any(p in lower for p in _UNCERTAIN_PATTERNS)
-    has_denied = any(p in lower for p in _DENIED_PATTERNS)
-    has_confirmed = _has_confirmed(lower)
-    has_negation = _has_negated_confirmation(quote)
-
-    if has_uncertain or (has_denied and has_confirmed) or (has_confirmed and has_negation):
-        return ExtractionOutput(
-            status=InquiryStatus.UNCERTAIN,
-            confidence=0.45 if (has_denied or has_confirmed) else 0.35,
-            evidence_quote=quote,
-            translated_quote=_translate_quote(quote, quote_lang, caller_lang),
-            follow_up_needed=True,
+    if allow_bare_affirmative is None:
+        allow_bare_affirmative = (
+            len(transcript) == 1 and transcript[0].speaker == "callee"
+        )
+    if allow_bare_affirmative and _BARE_AFFIRMATIVE_RE.fullmatch(quote.strip()):
+        return _build_output(
+            InquiryStatus.CONFIRMED, 0.90, quote, quote_lang, caller_lang
         )
 
-    if has_denied:
-        return ExtractionOutput(
-            status=InquiryStatus.DENIED,
-            confidence=0.88,
-            evidence_quote=quote,
-            translated_quote=_translate_quote(quote, quote_lang, caller_lang),
-            follow_up_needed=False,
+    infos = [_analyze_sentence(sentence) for sentence in _split_sentences(quote)]
+    any_question = any(info.is_question for info in infos)
+    any_uncertain = any(info.uncertain for info in infos)
+    any_denied = any(info.denied for info in infos)
+    any_negation = any(info.negation for info in infos)
+    any_confirmed = any(info.confirmed for info in infos)
+    any_bare_negative = any(info.bare_negative for info in infos)
+    leading_yes = bool(_LEADING_YES_RE.match(_IDIOMATIC_POSITIVE_RE.sub(" ", quote).strip()))
+    first_confirm = next(
+        (index for index, info in enumerate(infos) if info.confirmed), None
+    )
+    post_confirm_bad = first_confirm is not None and any(
+        info.negation or info.denied or info.uncertain or info.bare_negative
+        for info in infos[first_confirm:]
+    )
+
+    if any_question:
+        confidence = 0.45 if (any_confirmed or any_denied or any_negation) else 0.30
+        return _build_output(
+            InquiryStatus.UNCERTAIN, confidence, quote, quote_lang, caller_lang
+        )
+    if any_uncertain:
+        confidence = 0.45 if (any_confirmed or any_denied) else 0.35
+        return _build_output(
+            InquiryStatus.UNCERTAIN, confidence, quote, quote_lang, caller_lang
+        )
+    if first_confirm is not None and post_confirm_bad:
+        return _build_output(
+            InquiryStatus.UNCERTAIN, 0.45, quote, quote_lang, caller_lang
+        )
+    if any_confirmed and any_denied:
+        return _build_output(
+            InquiryStatus.UNCERTAIN, 0.45, quote, quote_lang, caller_lang
+        )
+    if any_denied:
+        korean_or_japanese = (quote_lang or "").lower().startswith(("ko", "ja"))
+        if leading_yes and not korean_or_japanese:
+            return _build_output(
+                InquiryStatus.UNCERTAIN, 0.45, quote, quote_lang, caller_lang
+            )
+        return _build_output(
+            InquiryStatus.DENIED, 0.88, quote, quote_lang, caller_lang
+        )
+    if any_confirmed:
+        return _build_output(
+            InquiryStatus.CONFIRMED, 0.90, quote, quote_lang, caller_lang
+        )
+    if leading_yes and any_bare_negative:
+        return _build_output(
+            InquiryStatus.UNCERTAIN, 0.45, quote, quote_lang, caller_lang
         )
 
-    if has_confirmed:
-        return ExtractionOutput(
-            status=InquiryStatus.CONFIRMED,
-            confidence=0.90,
-            evidence_quote=quote,
-            translated_quote=_translate_quote(quote, quote_lang, caller_lang),
-            follow_up_needed=False,
-        )
+    confidence = 0.35 if (any_negation or any_bare_negative) else 0.30
+    return _build_output(
+        InquiryStatus.UNCERTAIN, confidence, quote, quote_lang, caller_lang
+    )
 
-    return ExtractionOutput(
-        status=InquiryStatus.UNCERTAIN,
-        confidence=0.30,
-        evidence_quote=quote,
-        translated_quote=_translate_quote(quote, quote_lang, caller_lang),
-        follow_up_needed=True,
+
+def is_non_answer_reply(text: str, extraction: ExtractionOutput) -> bool:
+    """Return True for greetings/preambles/questions that carry no stock answer."""
+    if extraction.status != InquiryStatus.UNCERTAIN:
+        return False
+    normalized = _normalize_punctuation(text or "")
+    lower = normalized.lower()
+    if any(marker in lower for marker in _NON_ANSWER_MARKERS):
+        return True
+    return any(_QUESTION_END_RE.search(sentence) for sentence in _split_sentences(text))
+
+
+def hold_turn_invalidates_stock(text: str) -> bool:
+    """Re-check stock on the hold answer and fail closed on stock doubt or denial."""
+    cleaned_quote = (text or "").strip()
+    if not cleaned_quote:
+        return False
+    hold_keywords = ("hold", "보류", "お取り置き", "取り置き", "取り置")
+    stock_denial = (
+        "out of stock",
+        "sold out",
+        "no stock",
+        "don't have",
+        "do not have",
+        "not in stock",
+        "품절",
+        "재고 없",
+        "재고가 없",
+        "없어요",
+        "在庫切れ",
+        "売り切れ",
+        "ありません",
+        "다 팔렸",
+        "안 남았",
+        "하나도 안",
+    )
+    infos: list[_SentenceInfo] = []
+    for sentence in _split_sentences(cleaned_quote):
+        lower = sentence.lower()
+        if any(k in lower for k in hold_keywords) and not any(
+            p in lower for p in stock_denial
+        ):
+            continue
+        infos.append(_analyze_sentence(sentence))
+    return any(
+        info.denied
+        or info.uncertain
+        or info.negation
+        or info.bare_negative
+        or info.is_question
+        for info in infos
     )
 
 

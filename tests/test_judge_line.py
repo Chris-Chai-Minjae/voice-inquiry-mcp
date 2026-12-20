@@ -227,16 +227,20 @@ def test_judge_flow_hold_suppresses_speech_and_resumes_question():
     assert summary.call_result.status == InquiryStatus.CONFIRMED
 
 
-def test_judge_flow_greeting_waits_once_then_extracts():
+def test_judge_flow_greeting_reprompts_once_then_extracts():
     flow = JudgeLineFlow(caller_number="+15550199", authorized=True)
     flow.start()
     flow.choose_language("1")
     greeting = flow.handle_callee_text("Hello, this is Demo Store speaking.")
-    assert greeting.waiting is True
-    assert greeting.prompt is None
+    assert greeting.reprompt is True
+    assert greeting.prompt is not None
+    assert greeting.prompt.kind == "ask_item"
+    assert greeting.stage == JudgeStage.AWAIT_ITEM_ANSWER
 
-    summary = flow.handle_callee_text("Yes, we have it in stock and ready for pickup today.")
-    assert summary.stage == JudgeStage.AWAIT_HOLD_ANSWER
+    ask_hold = flow.handle_callee_text(
+        "Yes, we have it in stock and ready for pickup today."
+    )
+    assert ask_hold.stage == JudgeStage.AWAIT_HOLD_ANSWER
     final = flow.handle_callee_text("Yes, we can hold it for two hours.")
     assert final.call_result is not None
     assert final.call_result.status == InquiryStatus.CONFIRMED
