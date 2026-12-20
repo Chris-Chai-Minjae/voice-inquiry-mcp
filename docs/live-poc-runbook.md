@@ -257,13 +257,15 @@ Current blocker: Twilio returns **32203 Call blocked by Twilio, Phone number is 
 | Check | Result |
 | --- | --- |
 | `python3 -m pytest -q` | 721 passed, 1 skipped (includes the 152-case R1 table, 129-case held-out table, 21-case pre-negation table, and 95-case Table D) |
-| Realtime judge WebRTC, long real-call answer | Fixed opening, fixed hold question (confirmed + hold required), code-spoken gated confirmed summary, fixed goodbye; tool + extractor agreed; `summary_verbatim=true` if model audio dropped |
-| Realtime judge WebRTC, "Hi there" then answer | One code re-ask (`non_answer_reask`), hold question, gated confirmed summary, goodbye |
+| Realtime judge WebRTC, long real-call answer | Fixed opening, fixed hold question (confirmed + hold required), code-spoken gated confirmed summary, fixed goodbye; tool + extractor agreed; `summary_verbatim=true`, `assistant_item_matched=true`; all assistant items `source=code` |
+| Realtime judge WebRTC, "Hi there" then answer | One code re-ask (`non_answer_reask`), hold question, gated confirmed summary, goodbye; hyphenated ASR "pick-up" still confirms |
 | Realtime judge WebRTC, "Yes." then "Actually no, it is sold out." | Hold question after the bare yes, then retraction downgraded to uncertain (never confirmed) |
 | Realtime judge WebRTC, "It isn't in stock." | Gated uncertain summary, never confirmed |
 | Realtime judge WebRTC, Korean caller | Korean hold question, Korean gated confirmed summary, Korean goodbye |
+| Realtime judge WebRTC, "We'd hold it, but we're out." | Hold question, then gated uncertain summary (never confirmed) |
 | Realtime judge WebRTC, bare "Yes." to hold question | Hold agreed, gated confirmed summary ("can hold one for two hours"), goodbye |
 | Realtime judge WebRTC, 20 s silence | Code-spoken goodbye after `silence_timeout_sec=20.0`, `end_reason=silence_timeout` |
+| R4 production logs | Only whitelisted code TTS lines (`assistant_speech source=code`, `ungated_stock_claim=false`), `spoken_summary == gated_summary` for all six calls, no ungated model speech or TTS errors |
 | Mock store agent E2E over WebRTC | ARS `1 → 2`, hold prompt, human greeting, confirmed answer, farewell; transcript verified |
 | Per-caller daily cap E2E (same caller, 4 calls) | Calls 1–3 spoke the language menu; call 4 spoke the blocked message and disconnected |
 | PSTN loopback + recording | **Blocked, not verified** — Twilio error 32203 (missing US Business Profile); origination and loopback-only recording are set; no recording exists |
