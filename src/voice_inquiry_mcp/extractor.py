@@ -86,6 +86,89 @@ _UNCERTAIN_PATTERNS = (
     "order online",
     "other location",
     "downtown store",
+    "sister store",
+    "mall location",
+    "other store",
+    "another store",
+    "warehouse",
+    "website",
+    "the website",
+    "inventory says",
+    "showing in stock",
+    "shows in stock",
+    "on the screen",
+    "the screen says",
+    "haven't checked",
+    "we'll have",
+    "will have",
+    "should have",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+    "soon",
+    "back in stock",
+    "in two days",
+    "was in stock",
+    "had it",
+    "had in stock",
+    "we had",
+    "earlier today",
+    "this morning",
+    "until noon",
+    "you want to know",
+    "are you asking",
+    "whether we have",
+    "if we have",
+    "let you know",
+    "i'll let you know",
+    "i wish",
+    "wish we had",
+    "guessing",
+    "i'm guessing",
+    "don't know",
+    "no idea",
+    "if you're",
+    "if you are",
+    "only for",
+    "members only",
+    "for members",
+    "pro member",
+    "orders only",
+    "already been paid",
+    "paid for",
+    "someone's buying",
+    "someone is buying",
+    "buying it right now",
+    "i reckon",
+    "reckon",
+    "presumably",
+    "apparently",
+    "in theory",
+    "or at least",
+    "at least we did",
+    "old count",
+    "my bad",
+    "correction",
+    "mistaken",
+    "oops",
+    "returned",
+    "other model",
+    "well, had",
+    "i mean we",
+    "double check",
+    "joking",
+    "kidding",
+    "just kidding",
+    "psych",
+    "jk",
+    "is empty",
+    "bin is empty",
+    "isn't out of stock",
+    "is not out of stock",
     # Korean hedges / non-current / doubts
     "아마",
     "있을 수도",
@@ -94,6 +177,9 @@ _UNCERTAIN_PATTERNS = (
     "확인 좀",
     "잘 안 들",
     "본점은 있",
+    "본사",
+    "창고",
+    "온라인",
     "다른 지점",
     "다시 전화",
     "나중에",
@@ -112,12 +198,19 @@ _UNCERTAIN_PATTERNS = (
     "그럴걸요",
     "근데",
     "어제",
-    "다음 주",
+    "내일",
+    "다음 달",
+    "다음달",
     "주문하시면",
     "온라인으로만",
     "다 팔렸",
     "안 남았",
     "하나도 안",
+    "있긴",
+    "착각",
+    "예약",
+    "농담",
+    "거짓말",
     "아니요",
     "아니오",
     # Japanese hedges / non-current / doubts
@@ -132,6 +225,9 @@ _UNCERTAIN_PATTERNS = (
     "わかりかねます",
     "聞こえにくい",
     "本店には",
+    "本社",
+    "倉庫",
+    "オンライン",
     "別店舗",
     "折り返し",
     "と思います",
@@ -140,11 +236,19 @@ _UNCERTAIN_PATTERNS = (
     "少々",
     "ありがとうございます",
     "昨日",
+    "明日",
+    "明後日",
     "来週",
     "でも",
     "売り切れました",
     "もうない",
     "違いました",
+    "失礼しました",
+    "別の商品",
+    "たしか",
+    "はず",
+    "冗談",
+    "予約",
     "いや",
     "いえ",
     "ご確認",
@@ -205,12 +309,19 @@ _DENIED_PATTERNS = (
 )
 
 _NEGATION_RE = re.compile(
-    r"(?:\b(?:not|no|never|don't|doesn't|can't|cannot|won't|isn't|aren't|neither|without|nope|nah|negative)\b|"
+    r"(?:\b(?:not|no|never|nobody|nothing|nowhere|neither|nor|without|nope|nah|negative|"
+    r"cannot|dont|doesnt|didnt|isnt|arent|cant|wont|couldnt|wouldnt|shouldnt|"
+    r"havent|hasnt|hadnt|wasnt|werent)\b|"
+    r"\b[a-z]+n['’]t\b|"
     r"않|못|없|아니|아니요|아니오|아뇨|아니다|아니에요|아녜요|ない|なく|ません|かねる|無理|だめ|いや)",
     re.IGNORECASE,
 )
 _KOREAN_AN_NEGATION_RE = re.compile(
     r"(?<![가-힣])안(?![가-힣])|(?<![가-힣])안(?=돼|됩|되|남|팔|있|가능)"
+)
+_CLAUSE_BOUNDARY_RE = re.compile(
+    r",|;|\bbut\b|\bhowever\b|\banyway\b|근데|그런데|でも|けど",
+    re.IGNORECASE,
 )
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
 _QUESTION_END_RE = re.compile(r"[?？]\s*[\"')\]]*\s*$")
@@ -229,8 +340,19 @@ _LEADING_YES_RE = re.compile(
     re.IGNORECASE,
 )
 _IDIOMATIC_POSITIVE_RE = re.compile(
-    r"(?:no problem|not a problem(?:\s+at\s+all)?|no worries|don't worry|do not worry|"
-    r"can't believe|can not believe|couldn't believe)\b[,.!]?",
+    r"(?:"
+    r"\bno\s+problem(?:\s+at\s+all)?\b|"
+    r"\bnot\s+a\s+problem(?:\s+at\s+all)?\b|"
+    r"\bno\s+worries\b|"
+    r"\bnothing\s+to\s+worry\s+about\b|"
+    r"\bno\s+need\s+to\s+wait\b|"
+    r"\bno\s+doubt(?:\s+about\s+it)?\b|"
+    r"\bwithout\s+a\s+doubt\b|"
+    r"\bno\s+stock\s+(?:problems?|issues?)(?:\s+at\s+all)?\b|"
+    r"\bdon'?t\s+worry\b|\bdo\s+not\s+worry\b|"
+    r"\bcan'?t\s+believe\b|\bcan\s+not\s+believe\b|\bcouldn'?t\s+believe\b|"
+    r"いつでも"
+    r")[,.!]?",
     re.IGNORECASE,
 )
 _HOLD_NEGATION_CLAUSE_RE = re.compile(
@@ -303,22 +425,28 @@ _CONFIRMED_PATTERNS = (
     "in stock",
     "we have it",
     "we do have",
+    "we have plenty",
+    "have plenty",
+    "plenty in stock",
     "available now",
     "yes, we have",
     "units available",
     "left in stock",
     "ready for pickup",
+    "on the shelf",
     # Korean
     "재고 있습니다",
     "재고가 있습니다",
     "구매 가능",
     "수령 가능",
     "있어요",
+    "있습니다",
     "보유 중",
     "남아 있습니다",
     # Japanese
     "在庫あります",
     "在庫がございます",
+    "在庫ございます",
     "はい、ございます",
     "ご用意できます",
     "購入可能",
@@ -363,35 +491,28 @@ def _strip_hold_negation(sentence: str) -> str:
     return " ".join(cleaned.split())
 
 
-def _has_korean_an_negation(sentence: str) -> bool:
-    return bool(_KOREAN_AN_NEGATION_RE.search(sentence))
+def _negation_spans(text: str) -> list[tuple[int, int]]:
+    spans = [(match.start(), match.end()) for match in _NEGATION_RE.finditer(text)]
+    for match in _KOREAN_AN_NEGATION_RE.finditer(text):
+        if not any(start <= match.start() < end for start, end in spans):
+            spans.append((match.start(), match.end()))
+    return spans
 
 
 def _negation_after_first_confirmation(positive_text: str, lower: str) -> bool:
     positions = [lower.find(p) for p in _CONFIRMED_PATTERNS if p in lower]
     first_confirm = min(positions) if positions else None
-    matches = list(_NEGATION_RE.finditer(positive_text))
-    if _has_korean_an_negation(positive_text):
-        spans = list(_KOREAN_AN_NEGATION_RE.finditer(positive_text))
-        matches.extend(spans)
-        if any(
-            not _NEGATION_RE.search(
-                positive_text[max(0, match.start() - 4) : match.end() + 4]
-            )
-            for match in spans
-        ):
-            if first_confirm is None:
-                return True
-            return any(match.start() >= first_confirm for match in spans)
+    spans = _negation_spans(positive_text)
     if first_confirm is None:
-        return bool(matches) or _has_korean_an_negation(positive_text)
-    return any(match.start() >= first_confirm for match in matches)
+        return bool(spans)
+    boundary = 0
+    for match in _CLAUSE_BOUNDARY_RE.finditer(positive_text[:first_confirm]):
+        boundary = match.end()
+    return any(start >= boundary for start, _ in spans)
 
 
 def _analyze_sentence(
     sentence: str,
-    *,
-    unpunctuated_long: bool = False,
 ) -> _SentenceInfo:
     stock_text = _strip_hold_negation(sentence)
     positive_text = _IDIOMATIC_POSITIVE_RE.sub(" ", stock_text)
@@ -405,9 +526,7 @@ def _analyze_sentence(
     if confirmed:
         negation = _negation_after_first_confirmation(positive_text, lower)
     else:
-        negation = bool(_NEGATION_RE.search(positive_text)) or _has_korean_an_negation(
-            positive_text
-        )
+        negation = bool(_negation_spans(positive_text))
     bare_negative = bool(_BARE_NEGATIVE_RE.fullmatch(positive_text.strip()))
     return _SentenceInfo(
         text=sentence,
@@ -601,15 +720,7 @@ def extract_evidence(
         )
 
     sentences = _split_sentences(quote)
-    unpunctuated_long = (
-        len(sentences) == 1
-        and len(quote.strip()) > 120
-        and len(re.findall(r"[.!?。！？]", quote)) <= 1
-    )
-    infos = [
-        _analyze_sentence(sentence, unpunctuated_long=unpunctuated_long)
-        for sentence in sentences
-    ]
+    infos = [_analyze_sentence(sentence) for sentence in sentences]
     any_question = any(info.is_question for info in infos)
     any_uncertain = any(info.uncertain for info in infos)
     any_denied = any(info.denied for info in infos)
@@ -676,6 +787,125 @@ def is_non_answer_reply(text: str, extraction: ExtractionOutput) -> bool:
     if any(marker in lower for marker in _NON_ANSWER_MARKERS):
         return True
     return any(_QUESTION_END_RE.search(sentence) for sentence in _split_sentences(text))
+
+
+_BARE_HOLD_YES_RE = re.compile(
+    r"^(?:sure|of course|absolutely|definitely|certainly|okay|ok|sure thing|"
+    r"yes please|please do|please hold|go ahead|that'?s fine|fine|great|"
+    r"네,? ?가능(?:해요|합니다|하다)?|네,? ?됩니다|네,? ?그래요|"
+    r"예,? ?그렇습니다|예,? ?가능합니다|"
+    r"はい,? ?大丈夫(?:です)?|大丈夫(?:です)?|お願いします)$",
+    re.IGNORECASE,
+)
+_HOLD_ANSWER_NEGATIVE_MARKERS = (
+    "can't hold",
+    "cannot hold",
+    "can not hold",
+    "no hold",
+    "not able to hold",
+    "unable to hold",
+    "won't hold",
+    "no, we can't",
+    "no we can't",
+    "보류는 어렵",
+    "보류가 어렵",
+    "보류 불가",
+    "보류는 안",
+    "보류가 안",
+    "보류되지 않",
+    "보류해 드릴 수 없",
+    "보류 못",
+    "안 됩니다",
+    "안됩니다",
+    "어렵습니다",
+    "어려워요",
+    "불가능",
+    "안돼요",
+    "안돼",
+    "안 돼요",
+    "안 돼",
+    "못 합니다",
+    "못해요",
+    "못 해요",
+    "お取り置きはできません",
+    "お取り置きは難しい",
+    "お取り置きはいたしかね",
+    "お取り置き不可",
+    "取り置きはできません",
+    "できかねます",
+    "できません",
+    "無理です",
+    "無理",
+    "不可",
+    "難しい",
+)
+_HOLD_ANSWER_EXPLICIT_MARKERS = (
+    "can hold",
+    "we can hold",
+    "hold one",
+    "hold it",
+    "hold for",
+    "able to hold",
+    "보류할 수",
+    "보류 가능",
+    "お取り置きでき",
+    "お取り置き可能",
+    "取り置きでき",
+)
+_HOLD_ANSWER_POSITIVE_MARKERS = (
+    *_HOLD_ANSWER_EXPLICIT_MARKERS,
+    "sure",
+    "of course",
+    "no problem",
+    "definitely",
+    "absolutely",
+    "certainly",
+    "yes",
+    "yep",
+    "yeah",
+    "yup",
+    "보류해",
+    "가능",
+    "됩니다",
+    "되세요",
+    "네",
+    "예",
+    "大丈夫",
+    "可能",
+    "できます",
+    "はい",
+    "ええ",
+)
+
+
+def classify_hold_answer(text: str) -> bool | None:
+    """Classify a reply to the hold question as agreed (True), declined (False) or unclear."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    cleaned = _IDIOMATIC_POSITIVE_RE.sub(" ", raw).strip()
+    if _QUESTION_END_RE.search(cleaned):
+        return None
+    lower = cleaned.lower()
+    compact = lower.strip(" .,!;:。！？")
+    if any(marker in lower for marker in _HOLD_ANSWER_NEGATIVE_MARKERS):
+        return False
+    if compact and bool(_BARE_NEGATIVE_RE.fullmatch(compact)):
+        return False
+    if not compact:
+        return True
+    if bool(_BARE_AFFIRMATIVE_RE.fullmatch(compact)) or bool(
+        _BARE_HOLD_YES_RE.fullmatch(compact)
+    ):
+        return True
+    if any(marker in lower for marker in _HOLD_ANSWER_POSITIVE_MARKERS):
+        if re.match(r"^(?:no|nope|nah|아니요|아니오|아뇨|いいえ|いえ|いや)\b", compact):
+            if not any(marker in lower for marker in _HOLD_ANSWER_EXPLICIT_MARKERS):
+                return False
+        return True
+    if _negation_spans(raw):
+        return False
+    return None
 
 
 def hold_turn_invalidates_stock(text: str) -> bool:

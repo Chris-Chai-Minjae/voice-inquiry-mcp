@@ -224,8 +224,7 @@ class JudgeLineConfig:
                 5.0,
                 120.0,
             ),
-            ledger_salt=os.getenv("JUDGE_LINE_LEDGER_SALT", JUDGE_LEDGER_SALT_DEFAULT).strip()
-            or JUDGE_LEDGER_SALT_DEFAULT,
+            ledger_salt=os.getenv("JUDGE_LINE_LEDGER_SALT", "").strip(),
             tts_voice_id=os.getenv(
                 "JUDGE_LINE_TTS_VOICE_ID", "hpp4J3VqNfWAUOO0d1Us"
             ).strip()

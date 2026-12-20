@@ -10,7 +10,7 @@ import os
 import re
 import time
 from datetime import timedelta
-from typing import Any
+from typing import Any, Callable
 
 from voice_inquiry_mcp.adapters.sandbox_ivr_agent import (
     SandboxIvrStage,
@@ -19,8 +19,9 @@ from voice_inquiry_mcp.adapters.sandbox_ivr_agent import (
 )
 from voice_inquiry_mcp.adapters.livekit_agent import dtmf_code_for_digit
 from voice_inquiry_mcp.etiquette import EtiquetteGate
-from voice_inquiry_mcp.extractor import extract_evidence
+from voice_inquiry_mcp.extractor import extract_evidence, transcript_language
 from voice_inquiry_mcp.judge_line import (
+    JUDGE_LEDGER_SALT_DEFAULT,
     JudgeLineConfig,
     JudgeLineFlow,
     JudgeLineGuard,
@@ -34,9 +35,7 @@ from voice_inquiry_mcp.judge_realtime import (
     RealtimeJudgeGate,
     RealtimeVoiceSettings,
     fixed_opening_text,
-    opening_speech_instruction,
     realtime_instructions,
-    summary_speech_instruction,
 )
 from voice_inquiry_mcp.models import SafetyCheckResult
 from voice_inquiry_mcp.safety import PreDialGuard
@@ -365,12 +364,56 @@ def _set_audio_input_enabled(session: Any, enabled: bool) -> None:
         set_fn(enabled)
 
 
+_FULLWIDTH_DIGITS = str.maketrans("０１２３４５６７８９", "0123456789")
+_PHONE_CANDIDATE_RE = re.compile(
+    r"[+＋]?[(（]?[0-9０-９][0-9０-９\s().\-－．（）]{5,}[0-9０-９]"
+)
+
+
 def _redact_for_log(value: Any) -> str:
-    return re.sub(
-        r"[+]?\d[\d\s-]{7,}\d",
-        "<number>",
-        str(value or ""),
-    )[:1200]
+    def _mask(match: re.Match[str]) -> str:
+        candidate = match.group(0)
+        digits = re.sub(
+            r"\D", "", candidate.translate(_FULLWIDTH_DIGITS)
+        )
+        return "<number>" if len(digits) >= 7 else candidate
+
+    return _PHONE_CANDIDATE_RE.sub(_mask, str(value or ""))[:1200]
+
+
+def _ledger_salt_is_valid(salt: str | None) -> bool:
+    clean = (salt or "").strip()
+    return bool(clean) and clean != JUDGE_LEDGER_SALT_DEFAULT
+
+
+async def await_transcript_sync(
+    *,
+    pending: Callable[[], int],
+    pending_event: asyncio.Event,
+    transcript_event: asyncio.Event,
+    has_transcript: Callable[[], bool],
+    timeout: float = 2.5,
+) -> bool:
+    """Wait until every committed user turn is transcribed; False means fail closed."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while pending() > 0:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return False
+        try:
+            await asyncio.wait_for(pending_event.wait(), timeout=remaining)
+        except (TimeoutError, asyncio.TimeoutError):
+            return False
+    if not has_transcript():
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return False
+        try:
+            await asyncio.wait_for(transcript_event.wait(), timeout=remaining)
+        except (TimeoutError, asyncio.TimeoutError):
+            return False
+    return True
 
 
 def _extract_item_text(item: Any) -> tuple[str, str]:
@@ -416,6 +459,16 @@ async def _run_realtime_judge(
     config: JudgeLineConfig,
     caller_number: str,
 ) -> None:
+    if not _ledger_salt_is_valid(config.ledger_salt):
+        logger.error(
+            "refusing to start judge line: JUDGE_LINE_LEDGER_SALT is unset or the public default"
+        )
+        _log_judge_event(
+            "guard_denied",
+            "",
+            reason="ledger_salt_missing_or_default",
+        )
+        return
     settings = RealtimeVoiceSettings.from_env()
     guard = JudgeLineGuard(
         config,
@@ -475,11 +528,27 @@ async def _run_realtime_judge(
         )
         return
 
-    from livekit.agents import Agent, AgentSession, function_tool
+    elevenlabs_key = os.getenv("ELEVENLABS_API_KEY", "").strip() or os.getenv(
+        "ELEVEN_API_KEY", ""
+    ).strip()
+    if not elevenlabs_key:
+        logger.error(
+            "refusing to start judge line: ELEVENLABS_API_KEY is required for code-spoken lines"
+        )
+        _log_judge_event("guard_denied", caller_hash, reason="missing_tts_key")
+        return
+
+    from livekit.agents import Agent, AgentSession, ToolResult, function_tool
     from livekit.agents.inference.realtime import RealtimeModel
+    from livekit.plugins import elevenlabs
     from openai.types.realtime.audio_transcription import AudioTranscription
     from openai.types.realtime.realtime_audio_input_turn_detection import ServerVad
     from openai.types.realtime.realtime_reasoning import RealtimeReasoning
+
+    loop = asyncio.get_running_loop()
+    call_started_at = loop.time()
+    call_deadline = call_started_at + float(config.max_call_seconds)
+    tts = elevenlabs.TTS(api_key=elevenlabs_key, voice_id=config.tts_voice_id)
 
     gate = RealtimeJudgeGate(config, caller_lang="en-US")
     finish_event = asyncio.Event()
@@ -487,7 +556,63 @@ async def _run_realtime_judge(
     transcript_event = asyncio.Event()
     final_logged = asyncio.Event()
     session_ref: dict[str, Any] = {"session": None}
-    last_user_text: list[str] = [""]
+    code_end_task_ref: dict[str, Any] = {"task": None}
+    activity = {"last": call_started_at, "active_speech": 0}
+    background_tasks: set[asyncio.Task[Any]] = set()
+    recorded_item_ids: set[str] = set()
+    resolved_item_ids: set[str] = set()
+    committed_speech_turns = 0
+    resolved_transcript_turns = 0
+    transcript_pending_event = asyncio.Event()
+    transcript_pending_event.set()
+    last_recorded_text = {"text": "", "at": 0.0}
+    assistant_texts: list[str] = []
+    code_spoken_texts: set[str] = set()
+
+    def _normalize_phrase(text: str) -> str:
+        return " ".join((text or "").split())
+
+    def _touch_activity() -> None:
+        activity["last"] = loop.time()
+
+    def _pending_turns() -> int:
+        return max(0, committed_speech_turns - resolved_transcript_turns)
+
+    def _refresh_pending_event() -> None:
+        if _pending_turns() > 0:
+            transcript_pending_event.clear()
+        else:
+            transcript_pending_event.set()
+            transcript_event.set()
+
+    def _note_speech_committed() -> None:
+        nonlocal committed_speech_turns
+        committed_speech_turns += 1
+        _refresh_pending_event()
+
+    def _resolve_transcript_turn(item_id: str | None) -> None:
+        nonlocal resolved_transcript_turns
+        if item_id:
+            if item_id in resolved_item_ids:
+                return
+            resolved_item_ids.add(item_id)
+        resolved_transcript_turns += 1
+        _refresh_pending_event()
+
+    def _spawn_task(coro: Any, name: str) -> asyncio.Task[Any]:
+        task = asyncio.create_task(coro, name=name)
+        background_tasks.add(task)
+        task.add_done_callback(background_tasks.discard)
+        return task
+
+    def _current_script() -> Any:
+        lang = transcript_language(gate.transcript, default=gate.caller_lang)
+        return build_judge_script(
+            lang,
+            item=config.item,
+            store_name=config.store_name,
+            hold_hours=config.hold_hours,
+        )
 
     def _log_final_once(
         end_reason: str,
@@ -512,14 +637,33 @@ async def _run_realtime_judge(
             end_reason=end_reason,
             stage="ended",
             tool_calls=len(gate.tool_results),
+            reask_count=gate.reask_count,
         )
         final_logged.set()
 
-    def _record_user_text(text: str, language: str | None = None) -> None:
+    def _record_user_text(
+        text: str,
+        language: str | None = None,
+        *,
+        item_id: str | None = None,
+    ) -> bool:
         clean = (text or "").strip()
-        if not clean or clean == last_user_text[0]:
-            return
-        last_user_text[0] = clean
+        if item_id and item_id in recorded_item_ids:
+            return False
+        now = loop.time()
+        if (
+            not item_id
+            and clean
+            and clean == last_recorded_text["text"]
+            and now - last_recorded_text["at"] < 0.5
+        ):
+            return False
+        if item_id:
+            recorded_item_ids.add(item_id)
+        if not clean:
+            return False
+        last_recorded_text["text"] = clean
+        last_recorded_text["at"] = now
         gate.record_callee_turn(clean, language=language or gate.caller_lang)
         out = extract_evidence(
             [gate.transcript[-1]],
@@ -537,10 +681,176 @@ async def _run_realtime_judge(
             evidence_quote=_redact_for_log(out.evidence_quote),
         )
         transcript_event.set()
+        _touch_activity()
+        return True
+
+    async def _wait_playout(handle: Any, timeout: float = 15.0) -> bool:
+        if handle is None:
+            return False
+        wait_fn = getattr(handle, "wait_for_playout", None)
+        if callable(wait_fn):
+            try:
+                maybe = wait_fn()
+                if inspect.isawaitable(maybe):
+                    await asyncio.wait_for(maybe, timeout=timeout)
+            except (TimeoutError, asyncio.TimeoutError):
+                logger.warning(
+                    "code-spoken line playout timed out",
+                    extra={"judge_event": "speech_timeout"},
+                )
+                return False
+            except Exception:
+                logger.warning("code-spoken line playout failed", exc_info=True)
+                return False
+            return True
+        if inspect.isawaitable(handle):
+            try:
+                await asyncio.wait_for(handle, timeout=timeout)
+            except (TimeoutError, asyncio.TimeoutError):
+                return False
+            except Exception:
+                return False
+            return True
+        return False
+
+    async def _code_say(text: str, *, purpose: str) -> bool:
+        session = session_ref.get("session")
+        if not text or session is None:
+            return False
+        activity["active_speech"] += 1
+        _touch_activity()
+        try:
+            normalized = _normalize_phrase(text)
+            code_spoken_texts.add(normalized)
+            _log_judge_event(
+                "code_speech",
+                caller_hash,
+                purpose=purpose,
+                text=_redact_for_log(text),
+                text_chars=len(text),
+            )
+            try:
+                handle = session.say(text)
+            except Exception:
+                logger.warning(
+                    "code-spoken line failed to start",
+                    extra={"purpose": purpose},
+                    exc_info=True,
+                )
+                return False
+            return await _wait_playout(handle)
+        finally:
+            activity["active_speech"] -= 1
+            _touch_activity()
+
+    async def _speak_summary_then_farewell(decision: Any) -> None:
+        session = session_ref.get("session")
+        summary = decision.summary_text
+        if session is None or not summary:
+            return
+        _set_audio_input_enabled(session, False)
+        started = await _code_say(summary, purpose="summary")
+        if not started:
+            _log_judge_event(
+                "summary_speech_failed",
+                caller_hash,
+                final_status=decision.final_status.value,
+                summary_text=summary,
+                summary_source="gated_result",
+            )
+            if not gate.finished:
+                gate.mark_finished("summary_speech_failed")
+            _log_final_once("summary_speech_failed")
+            finish_event.set()
+            return
+        assistant_verbatim = any(
+            _normalize_phrase(t) == _normalize_phrase(summary) for t in assistant_texts
+        )
+        gate.mark_summary_spoken()
+        _log_judge_event(
+            "summary_spoken",
+            caller_hash,
+            final_status=decision.final_status.value,
+            gated_summary=decision.summary_text,
+            summary_text=summary,
+            spoken_summary=summary,
+            summary_source="gated_result",
+            summary_verbatim=summary == decision.summary_text,
+            assistant_item_matched=assistant_verbatim,
+        )
+        farewell_script = build_judge_script(
+            decision.summary_lang,
+            item=config.item,
+            store_name=config.store_name,
+            hold_hours=config.hold_hours,
+        )
+        await _code_say(farewell_script.farewell, purpose="farewell")
+        if not gate.finished:
+            gate.mark_finished("completed")
+        _log_final_once("completed")
+        finish_event.set()
+
+    async def _speak_silence_farewell_and_finish() -> None:
+        session = session_ref.get("session")
+        if session is not None:
+            _set_audio_input_enabled(session, False)
+        _log_judge_event(
+            "silence_timeout",
+            caller_hash,
+            silence_timeout_sec=config.silence_timeout_sec,
+            summary_spoken=gate.summary_spoken,
+        )
+        await _code_say(_current_script().farewell, purpose="silence_farewell")
+        if not gate.finished:
+            gate.mark_finished("silence_timeout")
+        _log_final_once("silence_timeout")
+        finish_event.set()
+
+    def _on_assistant_text(text: str) -> None:
+        normalized = _normalize_phrase(text)
+        assistant_texts.append(normalized)
+        _touch_activity()
+        summary = gate.final_decision.summary_text if gate.final_decision else None
+        matches_summary = bool(
+            summary and normalized == _normalize_phrase(summary)
+        )
+        is_code_text = normalized in code_spoken_texts
+        lower = normalized.lower()
+        stock_claim = any(
+            marker in lower
+            for marker in ("in stock", "재고", "在庫", "can hold", "보류", "お取り置き")
+        )
+        ungated = stock_claim and not is_code_text and not matches_summary
+        _log_judge_event(
+            "assistant_speech",
+            caller_hash,
+            text=_redact_for_log(normalized),
+            source="code" if (is_code_text or matches_summary) else "model",
+            matches_gated_summary=matches_summary,
+            ungated_stock_claim=ungated,
+        )
+        if ungated:
+            logger.warning(
+                "ungated model stock speech detected",
+                extra={"judge_event": "ungated_model_speech"},
+            )
 
     class JudgeRealtimeAgent(Agent):
         def __init__(self) -> None:
             super().__init__(instructions=realtime_instructions(config))
+
+        def realtime_audio_output_node(
+            self,
+            audio: Any,
+            model_settings: Any,
+        ) -> Any:
+            async def _drop_model_audio() -> Any:
+                async for _frame in audio:
+                    pass
+                if False:
+                    yield  # pragma: no cover
+
+            return _drop_model_audio()
 
         @function_tool
         async def record_stock_result(
@@ -548,14 +858,21 @@ async def _run_realtime_judge(
             status: str,
             evidence_quote: str,
             hold: bool | None = None,
-        ) -> str:
+        ) -> Any:
             """Record the clerk's stock and hold outcome for the app gate."""
-            if not gate.transcript:
-                try:
-                    await asyncio.wait_for(transcript_event.wait(), timeout=2.5)
-                except (TimeoutError, asyncio.TimeoutError):
-                    pass
-            decision = gate.record_stock_result(status, evidence_quote, hold)
+            _touch_activity()
+            stale = not await await_transcript_sync(
+                pending=_pending_turns,
+                pending_event=transcript_pending_event,
+                transcript_event=transcript_event,
+                has_transcript=lambda: bool(gate.transcript),
+            )
+            decision = gate.record_stock_result(
+                status,
+                evidence_quote,
+                hold,
+                stale_transcript=stale,
+            )
             _log_judge_event(
                 "tool_result",
                 caller_hash,
@@ -565,6 +882,9 @@ async def _run_realtime_judge(
                 hold_valid=decision.hold_valid,
                 evidence_quote_present=bool(str(evidence_quote or "").strip()),
                 evidence_quote_chars=len(str(evidence_quote or "").strip()),
+                stale_transcript=stale,
+                committed_turns=committed_speech_turns,
+                transcribed_turns=resolved_transcript_turns,
             )
             _log_judge_event(
                 "gate_decision",
@@ -577,60 +897,105 @@ async def _run_realtime_judge(
                 hold=decision.hold,
                 hold_resolved=decision.hold_resolved,
                 needs_hold_question=decision.needs_hold_question,
+                reask=decision.reask,
                 summary_source="gated_result" if decision.summary_text else None,
             )
-            if decision.summary_text and not decision.needs_hold_question:
-                active_session = session_ref.get("session")
-                reply_fn = getattr(active_session, "generate_reply", None)
-                if callable(reply_fn):
-                    try:
-                        handle = reply_fn(
-                            instructions=summary_speech_instruction(
-                                decision.summary_text
-                            ),
-                            tool_choice="none",
-                        )
-                        wait_fn = getattr(handle, "wait_for_playout", None)
-                        if callable(wait_fn):
-                            maybe = wait_fn()
-                            if inspect.isawaitable(maybe):
-                                await asyncio.wait_for(maybe, timeout=15.0)
-                        gate.mark_summary_spoken()
-                        _log_judge_event(
-                            "summary_spoken",
-                            caller_hash,
-                            final_status=decision.final_status.value,
-                            summary_text=decision.summary_text,
-                            summary_source="gated_result",
-                        )
-                    except Exception:
-                        logger.warning("realtime summary speech failed", exc_info=True)
-            return decision.to_json()
+            if decision.needs_hold_question:
+                hold_script = build_judge_script(
+                    decision.summary_lang,
+                    item=config.item,
+                    store_name=config.store_name,
+                    hold_hours=config.hold_hours,
+                )
+                _spawn_task(
+                    _code_say(hold_script.ask_hold, purpose="ask_hold"),
+                    "ask_hold_speech",
+                )
+            elif decision.summary_text:
+                code_end_task_ref["task"] = _spawn_task(
+                    _speak_summary_then_farewell(decision),
+                    "summary_speech",
+                )
+            elif decision.reask:
+                reask_script = build_judge_script(
+                    decision.summary_lang,
+                    item=config.item,
+                    store_name=config.store_name,
+                    hold_hours=config.hold_hours,
+                )
+                _spawn_task(
+                    _code_say(reask_script.ask_item, purpose="reask"),
+                    "reask_speech",
+                )
+            return ToolResult(decision.to_json(), reply_required=False)
 
         @function_tool
         async def finish_call(
             self,
             reason: str = "completed",
-        ) -> str:
-            """End the call after a short goodbye following the gated summary."""
-            gate.mark_finished(reason or "completed")
-            _log_final_once(reason or "completed")
-            finish_event.set()
-            return json.dumps({"ok": True})
+        ) -> Any:
+            """End the call after the code has spoken the gated summary."""
+            _touch_activity()
+            near_cap = call_deadline - loop.time() <= 5.0
+            result = gate.request_finish(reason or "completed", near_cap=near_cap)
+            _log_judge_event(
+                "finish_call",
+                caller_hash,
+                ok=bool(result.get("ok")),
+                reason=reason or "completed",
+                near_cap=near_cap,
+                summary_spoken=gate.summary_spoken,
+            )
+            if result.get("ok"):
+                _log_final_once(gate.end_reason or reason or "completed")
+                end_task = code_end_task_ref.get("task")
+                if end_task is None or end_task.done():
+                    finish_event.set()
+            return ToolResult(json.dumps(result), reply_required=False)
 
     def _on_user_transcribed(ev: Any) -> None:
         if not bool(getattr(ev, "is_final", True)):
             return
-        _record_user_text(
-            str(getattr(ev, "transcript", "") or ""),
-            getattr(ev, "language", None),
+        raw_item_id = getattr(ev, "item_id", None)
+        item_id = str(raw_item_id) if raw_item_id else None
+        text = str(getattr(ev, "transcript", "") or "")
+        _record_user_text(text, getattr(ev, "language", None), item_id=item_id)
+        _resolve_transcript_turn(item_id)
+
+    def _on_user_state(ev: Any) -> None:
+        old_state = str(getattr(ev, "old_state", "") or "")
+        new_state = str(getattr(ev, "new_state", "") or "")
+        _log_judge_event(
+            "user_state",
+            caller_hash,
+            from_state=old_state,
+            to_state=new_state,
         )
+        if new_state == "speaking":
+            _touch_activity()
+        if old_state == "speaking" and new_state == "listening":
+            _note_speech_committed()
+            _touch_activity()
 
     def _on_conversation_item(ev: Any) -> None:
         item = getattr(ev, "item", None)
         role, text = _extract_item_text(item)
-        if role == "user" and text:
-            _record_user_text(text, getattr(item, "language", None))
+        clean = (text or "").strip()
+        if role == "user":
+            raw_item_id = getattr(item, "id", None)
+            item_id = str(raw_item_id) if raw_item_id else None
+            if item_id and item_id in resolved_item_ids:
+                return
+            if clean:
+                _record_user_text(
+                    clean,
+                    getattr(item, "language", None),
+                    item_id=item_id,
+                )
+                _resolve_transcript_turn(item_id)
+            return
+        if role == "assistant" and clean:
+            _on_assistant_text(clean)
 
     def _on_agent_state(ev: Any) -> None:
         old_state = str(getattr(ev, "old_state", "") or "")
@@ -641,6 +1006,8 @@ async def _run_realtime_judge(
             from_stage=old_state,
             to_stage=new_state,
         )
+        if new_state == "speaking":
+            _touch_activity()
 
     def _on_session_close(ev: Any) -> None:
         closed_event.set()
@@ -673,10 +1040,12 @@ async def _run_realtime_judge(
     rt_model = RealtimeModel(settings.model, **rt_kwargs)
     session = AgentSession(
         llm=rt_model,
+        tts=tts,
         turn_handling={"turn_detection": "realtime_llm"},
     )
     session_ref["session"] = session
     session.on("user_input_transcribed", _on_user_transcribed)
+    session.on("user_state_changed", _on_user_state)
     session.on("conversation_item_added", _on_conversation_item)
     session.on("agent_state_changed", _on_agent_state)
     session.on("close", _on_session_close)
@@ -690,19 +1059,10 @@ async def _run_realtime_judge(
             from_stage="prewarm",
             to_stage="opening",
         )
-        opening_instruction = opening_speech_instruction(
-            fixed_opening_text(config)
-        )
-        opening_handle = session.generate_reply(
-            instructions=opening_instruction,
-            tool_choice="none",
-        )
-        wait_opening = getattr(opening_handle, "wait_for_playout", None)
-        if callable(wait_opening):
-            maybe = wait_opening()
-            if inspect.isawaitable(maybe):
-                await asyncio.wait_for(maybe, timeout=15.0)
+        opening = fixed_opening_text(config)
+        await _code_say(opening, purpose="opening")
         _set_audio_input_enabled(session, True)
+        _touch_activity()
         _log_judge_event(
             "state_transition",
             caller_hash,
@@ -712,13 +1072,36 @@ async def _run_realtime_judge(
 
         finish_task = asyncio.create_task(finish_event.wait())
         closed_task = asyncio.create_task(closed_event.wait())
-        done, pending = await asyncio.wait(
-            {finish_task, closed_task},
-            timeout=float(config.max_call_seconds),
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        for task in pending:
-            task.cancel()
+        silence_timeout = float(config.silence_timeout_sec)
+        try:
+            while True:
+                if finish_task.done() or closed_task.done():
+                    break
+                now = loop.time()
+                remaining_cap = call_deadline - now
+                if remaining_cap <= 0:
+                    _log_final_once("max_duration_timeout")
+                    break
+                if activity["active_speech"] <= 0:
+                    remaining_silence = silence_timeout - (now - activity["last"])
+                    if remaining_silence <= 0:
+                        await _speak_silence_farewell_and_finish()
+                        break
+                else:
+                    remaining_silence = silence_timeout
+                timeout = min(remaining_cap, max(0.05, remaining_silence), 0.25)
+                done, _pending = await asyncio.wait(
+                    {finish_task, closed_task},
+                    timeout=timeout,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if finish_task in done or closed_task in done:
+                    break
+        finally:
+            for task in (finish_task, closed_task):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(finish_task, closed_task, return_exceptions=True)
         if not finish_event.is_set():
             if closed_event.is_set():
                 _log_final_once("participant_disconnected")
@@ -733,6 +1116,11 @@ async def _run_realtime_judge(
         _log_final_once("error")
         raise
     finally:
+        for task in list(background_tasks):
+            if not task.done():
+                task.cancel()
+        if background_tasks:
+            await asyncio.gather(*list(background_tasks), return_exceptions=True)
         try:
             await asyncio.wait_for(session.aclose(), timeout=5.0)
         except Exception:

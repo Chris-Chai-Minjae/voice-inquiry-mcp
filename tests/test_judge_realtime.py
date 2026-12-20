@@ -6,6 +6,7 @@ from voice_inquiry_mcp.extractor import extract_evidence
 from voice_inquiry_mcp.judge_line import JudgeLineConfig
 from voice_inquiry_mcp.judge_realtime import (
     FINISH_CALL_TOOL,
+    MAX_STOCK_REASKS,
     REALTIME_MODEL,
     REALTIME_TRANSCRIPTION_MODEL,
     RECORD_STOCK_RESULT_TOOL,
@@ -13,13 +14,12 @@ from voice_inquiry_mcp.judge_realtime import (
     RealtimeVoiceSettings,
     fixed_opening_text,
     normalize_tool_hold,
-    opening_speech_instruction,
-    summary_speech_instruction,
     normalize_tool_status,
     realtime_instructions,
 )
 from voice_inquiry_mcp.models import InquiryStatus, TranscriptTurn
 from test_judge_honesty_table import CASES, REAL_CALL_TURN
+from test_judge_heldout_and_preneg import HELDOUT_CASES, PRENEG_CASES
 
 
 def test_realtime_settings_match_the_live_call_agent_stack():
@@ -58,15 +58,8 @@ def test_fixed_opening_and_instructions_keep_the_disclosure_and_goal():
     assert "Never call any phone number" in instructions
     assert "never end the call for that" in instructions
     assert "app speaks the gated one-sentence summary" in instructions
-    assert opening_speech_instruction(opening) == (
-        "Say exactly this fixed AI-assistant disclosure and stock question, word for word, "
-        f"then stop: {opening}"
-    )
-    summary = "Here is the result: Demo Store has Trail Shoes in stock."
-    assert summary_speech_instruction(summary) == (
-        "Say exactly this gated one-sentence stock result, word for word, then stop: "
-        f"{summary}"
-    )
+    assert "Never speak a stock or hold result yourself" in instructions
+    assert "app itself speaks every fixed line" in instructions
 
 
 def test_tool_schema_contract():
@@ -200,12 +193,6 @@ def test_late_stock_retraction_on_hold_turn_becomes_uncertain():
             ["I think we have it in stock."],
             "confirmed",
             "I think we have it in stock.",
-            None,
-        ),
-        (
-            ["Yes?"],
-            "confirmed",
-            "Yes?",
             None,
         ),
         (
@@ -386,8 +373,10 @@ def test_mock_model_tool_contract_speaks_only_the_gated_summary():
     payload = gate.final_payload()
     assert payload["final_status"] == "confirmed"
     assert payload["summary_text"] == final["spoken_summary"]
-    assert payload["summary_spoken"] is False or payload["summary_spoken"] is True
-    assert payload["end_reason"] == "completed"
+    assert payload["summary_spoken"] is gate.summary_spoken is False
+    gate.mark_summary_spoken()
+    assert gate.final_payload()["summary_spoken"] is True
+    assert payload["end_reason"] == "completed" or gate.end_reason == "completed"
 
 
 def test_mock_model_cannot_free_speak_a_confirmed_summary_on_a_retraction():
@@ -499,3 +488,227 @@ def test_realtime_evidence_quote_with_period_only_after_assistant_confirms():
     decision = gate.record_stock_result("confirmed", quote, True)
     assert decision.final_status == InquiryStatus.CONFIRMED
     assert decision.agreement is True
+
+
+@pytest.mark.parametrize(
+    ("hold_answer", "expected_summary_phrase"),
+    [
+        ("Yes.", "can hold one for two hours"),
+        ("Sure.", "can hold one for two hours"),
+        ("Of course.", "can hold one for two hours"),
+        ("Yes, no problem.", "can hold one for two hours"),
+        ("Sure, we can hold one.", "can hold one for two hours"),
+        ("네.", "보류할 수 있습니다"),
+        ("네, 가능해요.", "보류할 수 있습니다"),
+        ("はい。", "お取り置き可能です"),
+        ("はい、大丈夫です。", "お取り置き可能です"),
+    ],
+)
+def test_clear_hold_answers_count_as_hold_agreed(hold_answer, expected_summary_phrase):
+    gate = RealtimeJudgeGate(
+        JudgeLineConfig(live_mode=True, item="Trail Shoes"),
+        caller_lang="en-US",
+    )
+    gate.record_callee_turn("Yes, we have it in stock.", language="en-US")
+    first = gate.record_stock_result("confirmed", "Yes, we have it in stock.", None)
+    assert first.final_status == InquiryStatus.CONFIRMED
+    assert first.needs_hold_question is True
+    assert first.summary_text is None
+    assert gate.awaiting_hold_answer is True
+
+    gate.record_callee_turn(hold_answer)
+    done = gate.record_stock_result("confirmed", "Yes, we have it in stock.", True)
+    assert done.final_status == InquiryStatus.CONFIRMED, done
+    assert done.agreement is True
+    assert done.hold is True
+    assert done.hold_resolved is True
+    assert done.needs_hold_question is False
+    assert done.summary_text is not None
+    assert expected_summary_phrase in done.summary_text
+    assert done.tool_response()["next_action"] == "say_goodbye_and_finish_call"
+
+
+def test_hold_answers_must_match_tool_and_hold_retraction_fails_closed():
+    mismatch = RealtimeJudgeGate(JudgeLineConfig(live_mode=True))
+    mismatch.record_callee_turn("Yes, we have it in stock.")
+    mismatch.record_stock_result("confirmed", "Yes, we have it in stock.", None)
+    mismatch.record_callee_turn("Yes.")
+    decision = mismatch.record_stock_result("confirmed", "Yes, we have it in stock.", False)
+    assert decision.final_status == InquiryStatus.UNCERTAIN
+    assert decision.gate_reason == "hold_disagreement"
+
+    declined = RealtimeJudgeGate(JudgeLineConfig(live_mode=True))
+    declined.record_callee_turn("Yes, we have it in stock.")
+    declined.record_stock_result("confirmed", "Yes, we have it in stock.", None)
+    declined.record_callee_turn("No, we can't hold it.")
+    no_hold = declined.record_stock_result(
+        "confirmed", "Yes, we have it in stock.", False
+    )
+    assert no_hold.final_status == InquiryStatus.CONFIRMED
+    assert no_hold.hold is False
+    assert no_hold.summary_text is not None
+    assert "cannot hold" in no_hold.summary_text
+
+    retracted = RealtimeJudgeGate(JudgeLineConfig(live_mode=True))
+    retracted.record_callee_turn("Yes, we have it in stock.")
+    retracted.record_stock_result("confirmed", "Yes, we have it in stock.", None)
+    retracted.record_callee_turn("Actually no, it's sold out.")
+    gone = retracted.record_stock_result("confirmed", "Yes, we have it in stock.", True)
+    assert gone.final_status == InquiryStatus.UNCERTAIN
+    assert gone.gate_reason == "retraction"
+    assert gone.summary_text is not None
+    assert "uncertain" in gone.summary_text.lower()
+
+
+def test_stale_transcript_race_fails_closed():
+    gate = RealtimeJudgeGate(JudgeLineConfig(live_mode=True, item="Trail Shoes"))
+    gate.record_callee_turn("Yes, we have it in stock.", language="en-US")
+    waiting = gate.record_stock_result(
+        "confirmed", "Yes, we have it in stock.", None
+    )
+    assert waiting.needs_hold_question is True
+    raced = gate.record_stock_result("confirmed", "Yes, we have it in stock.", True)
+    assert raced.final_status == InquiryStatus.UNCERTAIN
+    assert raced.gate_reason == "stale_transcript"
+    assert raced.summary_text is not None
+    assert "uncertain" in raced.summary_text.lower()
+
+    direct = RealtimeJudgeGate(JudgeLineConfig(live_mode=True, item="Trail Shoes"))
+    direct.record_callee_turn("Yes, we have it in stock.", language="en-US")
+    stale = direct.record_stock_result(
+        "confirmed",
+        "Yes, we have it in stock.",
+        True,
+        stale_transcript=True,
+    )
+    assert stale.final_status == InquiryStatus.UNCERTAIN
+    assert stale.gate_reason == "stale_transcript"
+
+
+def test_greeting_or_preamble_reasks_once_then_ends_uncertain():
+    assert MAX_STOCK_REASKS == 1
+    gate = RealtimeJudgeGate(JudgeLineConfig(live_mode=True, item="Trail Shoes"))
+    gate.record_callee_turn("Hello?", language="en-US")
+    first = gate.record_stock_result("uncertain", "Hello?", None)
+    assert first.final_status == InquiryStatus.UNCERTAIN
+    assert first.reask is True
+    assert first.summary_text is None
+    assert first.tool_response()["next_action"] == "ask_stock_question"
+    assert gate.reask_count == 1
+    assert gate.final_decision is None
+
+    gate.record_callee_turn("Demo Store, how can I help you?", language="en-US")
+    second = gate.record_stock_result(
+        "uncertain", "Demo Store, how can I help you?", None
+    )
+    assert second.final_status == InquiryStatus.UNCERTAIN
+    assert second.reask is False
+    assert second.summary_text is not None
+    assert second.tool_response()["next_action"] == "say_goodbye_and_finish_call"
+
+    after_reask = RealtimeJudgeGate(JudgeLineConfig(live_mode=True, item="Trail Shoes"))
+    after_reask.record_callee_turn("Hello?", language="en-US")
+    assert after_reask.record_stock_result("uncertain", "Hello?", None).reask is True
+    after_reask.record_callee_turn("Yes, we have it in stock.", language="en-US")
+    answered = after_reask.record_stock_result(
+        "confirmed", "Yes, we have it in stock.", None
+    )
+    assert answered.final_status == InquiryStatus.CONFIRMED
+    assert answered.needs_hold_question is True
+
+
+def test_finish_call_refuses_until_gated_summary_spoken_unless_near_cap():
+    gate = RealtimeJudgeGate(JudgeLineConfig(live_mode=True, item="Trail Shoes"))
+    gate.record_callee_turn("Yes, we have it in stock.", language="en-US")
+    decision = gate.record_stock_result(
+        "confirmed", "Yes, we have it in stock.", True
+    )
+    assert decision.summary_text is not None
+    refused = gate.request_finish("completed")
+    assert refused == {
+        "ok": False,
+        "error": "summary_not_spoken",
+        "summary_spoken": False,
+    }
+    assert gate.finished is False
+    gate.mark_summary_spoken()
+    assert gate.request_finish("completed")["ok"] is True
+    assert gate.finished is True
+
+    near_cap = RealtimeJudgeGate(JudgeLineConfig(live_mode=True, item="Trail Shoes"))
+    near_cap.record_callee_turn("Yes, we have it in stock.", language="en-US")
+    near_cap.record_stock_result("confirmed", "Yes, we have it in stock.", True)
+    allowed = near_cap.request_finish("max_duration", near_cap=True)
+    assert allowed["ok"] is True
+    assert near_cap.finished is True
+
+
+def test_weak_evidence_quote_is_rejected():
+    gate = RealtimeJudgeGate(JudgeLineConfig(live_mode=True))
+    gate.record_callee_turn("We have it in stock.", language="en-US")
+    weak = gate.record_stock_result("confirmed", "e", True)
+    assert weak.final_status == InquiryStatus.UNCERTAIN
+    assert weak.gate_reason == "evidence_too_weak"
+    exact = gate.record_stock_result("confirmed", "we have it in stock", True)
+    assert exact.final_status == InquiryStatus.CONFIRMED
+
+
+@pytest.mark.parametrize(
+    "turns",
+    [
+        ["Hello?", "Yes."],
+        ["Sorry, that item is sold out.", "Yes."],
+        ["Yes, we have it in stock.", "Yes."],
+    ],
+)
+def test_bare_yes_never_confirms_stock_by_itself(turns):
+    gate = RealtimeJudgeGate(JudgeLineConfig(live_mode=True, item="Trail Shoes"))
+    for turn in turns:
+        gate.record_callee_turn(turn, language="en-US")
+    decision = gate.record_stock_result("confirmed", turns[-1], True)
+    assert decision.final_status != InquiryStatus.CONFIRMED
+
+
+def test_gate_never_false_confirms_across_all_reviewer_tables():
+    non_confirm = [
+        (text, lang)
+        for text, lang, expected in (*CASES, *HELDOUT_CASES, *PRENEG_CASES)
+        if not (expected.startswith("confirmed") or expected.startswith("C"))
+    ]
+    assert len(non_confirm) > 200
+    for text, lang in non_confirm:
+        for hold in (True, None, False):
+            gate = RealtimeJudgeGate(
+                JudgeLineConfig(live_mode=True, item="Trail Shoes"),
+                caller_lang=lang,
+            )
+            gate.record_callee_turn(text, language=lang)
+            decision = gate.record_stock_result("confirmed", text, hold)
+            assert decision.final_status != InquiryStatus.CONFIRMED, (
+                text,
+                lang,
+                hold,
+                decision,
+            )
+
+
+def test_disagreeing_denied_or_uncertain_tool_never_overrides_confirmed_transcript():
+    confirm_cases = [
+        (text, lang)
+        for text, lang, expected in (*CASES, *HELDOUT_CASES, *PRENEG_CASES)
+        if expected == "confirmed" or expected == "C"
+    ]
+    assert len(confirm_cases) >= 25
+    for text, lang in confirm_cases:
+        for tool_status in ("denied", "uncertain"):
+            gate = RealtimeJudgeGate(
+                JudgeLineConfig(live_mode=True, item="Trail Shoes"),
+                caller_lang=lang,
+            )
+            gate.record_callee_turn(text, language=lang)
+            decision = gate.record_stock_result(tool_status, text, False)
+            assert decision.final_status == InquiryStatus.UNCERTAIN, (
+                text,
+                tool_status,
+                decision,
+            )

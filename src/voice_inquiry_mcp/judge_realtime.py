@@ -11,7 +11,10 @@ from typing import Any
 from voice_inquiry_mcp.extractor import (
     ExtractionOutput,
     _normalize_lang_code,
+    classify_hold_answer,
     extract_evidence,
+    hold_turn_invalidates_stock,
+    is_non_answer_reply,
     transcript_has_retraction,
     transcript_language,
 )
@@ -33,33 +36,30 @@ FIXED_OPENING_TEMPLATE = (
 )
 REALTIME_INSTRUCTIONS = (
     "You are an AI phone assistant calling {store} about {item}. "
-    "The app already gave the fixed AI-assistant disclosure and asked whether {store} "
-    "has {item} in stock and can hold one for {hold}. "
-    "Speak naturally and briefly, following the clerk's language (English, Korean, or Japanese). "
+    "The app itself speaks every fixed line: the AI-assistant disclosure and stock question, "
+    "any re-ask, the hold question, the gated one-sentence summary, and the goodbye. "
+    "Never speak a stock or hold result yourself. "
+    "On each clerk turn, call record_stock_result(status, evidence_quote, hold): status is "
+    "confirmed, denied, or uncertain; evidence_quote is the clerk's exact relevant words; "
+    "hold is true, false, or null when hold has not been answered. "
     "If the clerk greets you, gives a preamble, or asks a question back instead of answering "
-    "the stock question, re-ask the {item} stock question naturally; never end the call for that. "
-    "If stock is confirmed, ask whether they can hold one for {hold}. "
-    "Whenever you have a stock or hold outcome, call record_stock_result(status, "
-    "evidence_quote, hold): status is confirmed, denied, or uncertain; quote the clerk's exact "
-    "relevant words in evidence_quote; hold is true, false, or null when hold has not been "
-    "answered. If stock is confirmed and hold is still unknown, call record_stock_result with "
-    "hold=null, then ask the hold question; after the answer, call it again with hold=true or "
-    "false. Do not state a stock result or read a summary yourself: the app speaks the gated "
-    "one-sentence summary. Only after the app has spoken the summary, say one short goodbye in "
-    "the clerk's language and call finish_call. Never call any phone number. Never invent or "
-    "assume a result."
+    "the stock question, call record_stock_result with status uncertain, their exact words as "
+    "evidence_quote, and hold=null; the app will re-ask once and never end the call for that. "
+    "If stock is confirmed, call record_stock_result with hold=null, then the app asks the hold "
+    "question; after the clerk answers it, call record_stock_result again with hold=true or "
+    "false. The app speaks the gated one-sentence summary and goodbye, then hangs up. "
+    "Never call any phone number. Never invent or assume a result."
 )
-def opening_speech_instruction(opening_text: str) -> str:
-    return (
-        "Say exactly this fixed AI-assistant disclosure and stock question, word for word, "
-        f"then stop: {opening_text}"
-    )
+MAX_STOCK_REASKS = 1
 
 
-def summary_speech_instruction(summary_text: str) -> str:
-    return (
-        "Say exactly this gated one-sentence stock result, word for word, then stop: "
-        f"{summary_text}"
+def fixed_opening_text(config: JudgeLineConfig | None = None) -> str:
+    cfg = config or JudgeLineConfig()
+    hold = "two hours" if cfg.hold_hours == 2 else f"{cfg.hold_hours} hours"
+    return FIXED_OPENING_TEMPLATE.format(
+        store=cfg.store_name,
+        item=cfg.item,
+        hold=hold,
     )
 
 
@@ -269,6 +269,10 @@ def _normalize_text(text: Any) -> str:
     return clean.strip("\"'“”‘’ ")
 
 
+def _normalize_evidence_text(text: Any) -> str:
+    return _normalize_text(text).strip(".,!?;:。、！？")
+
+
 @dataclass(frozen=True)
 class RealtimeGateDecision:
     final_status: InquiryStatus
@@ -288,6 +292,7 @@ class RealtimeGateDecision:
     evidence_quote: str | None
     tool_evidence_quote: str | None
     transcript_turns: int
+    reask: bool = False
 
     def tool_response(self) -> dict[str, Any]:
         if self.needs_hold_question:
@@ -311,6 +316,7 @@ class RealtimeGateDecision:
             "spoken_summary": self.summary_text,
             "summary_source": "gated_result" if self.summary_text else None,
             "follow_up_needed": self.follow_up_needed,
+            "reask": self.reask,
             "next_action": next_action,
         }
 
@@ -356,6 +362,9 @@ class RealtimeJudgeGate:
         self.summary_spoken: bool = False
         self.finished: bool = False
         self.end_reason: str = ""
+        self.awaiting_hold_answer: bool = False
+        self.hold_question_turn_index: int | None = None
+        self.reask_count: int = 0
 
     def record_callee_turn(self, text: str, *, language: str | None = None) -> None:
         clean = (text or "").strip()
@@ -367,29 +376,72 @@ class RealtimeJudgeGate:
         )
 
     def _evidence_ok(self, evidence_quote: Any) -> tuple[bool, str]:
-        quote_norm = _normalize_text(evidence_quote)
+        quote_norm = _normalize_evidence_text(evidence_quote)
         if not quote_norm:
             return False, "missing_evidence"
-        haystack = " ".join(_normalize_text(turn.text) for turn in self.transcript)
-        if quote_norm not in haystack:
-            return False, "evidence_mismatch"
-        return True, "ok"
+        if len(quote_norm) < 2:
+            exact_turn = any(
+                quote_norm == _normalize_evidence_text(turn.text)
+                for turn in self.transcript
+            )
+            if not exact_turn:
+                return False, "evidence_too_weak"
+        ascii_only = quote_norm.isascii()
+        for turn in self.transcript:
+            haystack = _normalize_evidence_text(turn.text)
+            if quote_norm == haystack:
+                return True, "ok"
+            if ascii_only:
+                if re.search(
+                    r"(?<![a-z0-9])" + re.escape(quote_norm) + r"(?![a-z0-9])",
+                    haystack,
+                ):
+                    return True, "ok"
+            elif quote_norm in haystack:
+                return True, "ok"
+        return False, "evidence_mismatch"
+
+    def _latest_non_answer(self) -> bool:
+        if not self.transcript:
+            return False
+        last_turn = self.transcript[-1]
+        last_out = extract_evidence(
+            [last_turn],
+            caller_lang=self.caller_lang,
+            allow_bare_affirmative=True,
+        )
+        return is_non_answer_reply(last_turn.text, last_out)
 
     def record_stock_result(
         self,
         status: Any,
         evidence_quote: Any = "",
         hold: Any = None,
+        *,
+        stale_transcript: bool = False,
     ) -> RealtimeGateDecision:
         """Apply the honesty gate to one model tool call."""
         tool_status, status_valid = normalize_tool_status(status)
         hold_value, hold_valid = normalize_tool_hold(hold)
         evidence_text = str(evidence_quote or "").strip()
+
+        awaiting_hold = (
+            self.awaiting_hold_answer and self.hold_question_turn_index is not None
+        )
+        stock_transcript = self.transcript
+        hold_turns: list[TranscriptTurn] = []
+        if awaiting_hold:
+            assert self.hold_question_turn_index is not None
+            stock_transcript = self.transcript[: self.hold_question_turn_index]
+            hold_turns = self.transcript[self.hold_question_turn_index :]
+            if not hold_turns:
+                stale_transcript = True
+
         extractor: ExtractionOutput = extract_evidence(
-            self.transcript,
+            stock_transcript,
             caller_lang=self.caller_lang,
         )
-        retraction = transcript_has_retraction(self.transcript)
+        retraction = transcript_has_retraction(stock_transcript)
 
         agreement = tool_status == extractor.status
         gate_reason = "agreed"
@@ -402,9 +454,30 @@ class RealtimeJudgeGate:
         if not hold_valid:
             final_status = InquiryStatus.UNCERTAIN
             gate_reason = "invalid_hold"
+        if stale_transcript:
+            final_status = InquiryStatus.UNCERTAIN
+            gate_reason = "stale_transcript"
         if retraction:
             final_status = InquiryStatus.UNCERTAIN
             gate_reason = "retraction"
+
+        hold_answer: bool | None = None
+        if awaiting_hold and hold_turns and not stale_transcript:
+            hold_text = " ".join(turn.text for turn in hold_turns)
+            if any(hold_turn_invalidates_stock(turn.text) for turn in hold_turns):
+                final_status = InquiryStatus.UNCERTAIN
+                gate_reason = "retraction"
+                hold_value = None
+            else:
+                hold_answer = classify_hold_answer(hold_text)
+                if final_status == InquiryStatus.CONFIRMED and hold_value is not None:
+                    if hold_answer is None:
+                        final_status = InquiryStatus.UNCERTAIN
+                        gate_reason = "hold_unclear"
+                    elif hold_answer != hold_value:
+                        final_status = InquiryStatus.UNCERTAIN
+                        gate_reason = "hold_disagreement"
+
         if final_status == InquiryStatus.CONFIRMED:
             evidence_ok, evidence_reason = self._evidence_ok(evidence_text)
             if not evidence_ok:
@@ -420,16 +493,26 @@ class RealtimeJudgeGate:
         )
         needs_hold_question = False
         hold_resolved = True
+        reask = False
         summary_text: str | None
         if final_status == InquiryStatus.CONFIRMED:
-            if hold_value is None:
+            effective_hold = hold_value
+            if effective_hold is None and awaiting_hold:
+                effective_hold = hold_answer
+            if effective_hold is None:
                 needs_hold_question = True
                 hold_resolved = False
                 summary_text = None
                 if gate_reason == "agreed":
                     gate_reason = "hold_question_required"
+                if not self.awaiting_hold_answer:
+                    self.awaiting_hold_answer = True
+                    self.hold_question_turn_index = len(self.transcript)
             else:
                 hold_resolved = True
+                hold_value = effective_hold
+                self.awaiting_hold_answer = False
+                self.hold_question_turn_index = None
                 summary_text = (
                     script.summary_confirmed
                     if hold_value
@@ -439,10 +522,22 @@ class RealtimeJudgeGate:
             summary_text = script.summary_denied
             hold_resolved = True
             hold_value = None
+            self.awaiting_hold_answer = False
+            self.hold_question_turn_index = None
         else:
-            summary_text = script.summary_uncertain
+            self.awaiting_hold_answer = False
+            self.hold_question_turn_index = None
             hold_resolved = False
             hold_value = None
+            if not awaiting_hold and self.reask_count < MAX_STOCK_REASKS:
+                if self._latest_non_answer():
+                    self.reask_count += 1
+                    reask = True
+                    summary_text = None
+                    if gate_reason in ("agreed", "disagreement"):
+                        gate_reason = "non_answer_reask"
+            if not reask:
+                summary_text = script.summary_uncertain
 
         decision = RealtimeGateDecision(
             final_status=final_status,
@@ -462,6 +557,7 @@ class RealtimeJudgeGate:
             evidence_quote=extractor.evidence_quote or evidence_text or None,
             tool_evidence_quote=evidence_text or None,
             transcript_turns=len(self.transcript),
+            reask=reask,
         )
         self.decisions.append(decision)
         self.tool_results.append(
@@ -476,6 +572,26 @@ class RealtimeJudgeGate:
         if summary_text is not None:
             self.final_decision = decision
         return decision
+
+    def request_finish(
+        self,
+        reason: str = "completed",
+        *,
+        near_cap: bool = False,
+    ) -> dict[str, Any]:
+        """Allow hang-up only after the gated summary played, unless the call is near its cap."""
+        if not self.summary_spoken and not near_cap:
+            return {
+                "ok": False,
+                "error": "summary_not_spoken",
+                "summary_spoken": False,
+            }
+        self.mark_finished(reason or "completed")
+        return {
+            "ok": True,
+            "summary_spoken": self.summary_spoken,
+            "near_cap": near_cap,
+        }
 
     def mark_summary_spoken(self) -> None:
         self.summary_spoken = True
