@@ -466,7 +466,7 @@ async def _run_realtime_judge(
         )
         return
 
-    from livekit.agents import Agent, AgentSession, RunContext, function_tool
+    from livekit.agents import Agent, AgentSession, function_tool
     from livekit.agents.inference.realtime import RealtimeModel
     from openai.types.realtime.audio_transcription import AudioTranscription
     from openai.types.realtime.realtime_audio_input_turn_detection import ServerVad
@@ -534,7 +534,6 @@ async def _run_realtime_judge(
         @function_tool
         async def record_stock_result(
             self,
-            context: RunContext,
             status: str,
             evidence_quote: str,
             hold: bool | None = None,
@@ -600,7 +599,6 @@ async def _run_realtime_judge(
         @function_tool
         async def finish_call(
             self,
-            context: RunContext,
             reason: str = "completed",
         ) -> str:
             """End the call after a short goodbye following the gated summary."""
