@@ -46,3 +46,59 @@ def test_clear_confirmed_and_denied():
     assert d.status == InquiryStatus.DENIED
     assert d.follow_up_needed is False
     assert d.translated_quote and "Out of stock" in d.translated_quote
+
+
+_REAL_CALL_TURN = (
+    "I'm-- Oh, um, hi. Just, you know, calling on behalf of Bindlebutt as an AI assistant. "
+    "I should mention this is strictly a test simulation, not a real store inquiry. "
+    "But, um, for this test, yes, we have it in stock and ready for pickup today"
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Yes",
+        "Yes, we have it.",
+        "Yes, we have it in stock and ready for pickup today.",
+        "Yes, we have it in stock now.",
+        _REAL_CALL_TURN,
+    ],
+)
+def test_clear_yes_is_confirmed(text: str):
+    out = extract_evidence(
+        [TranscriptTurn(speaker="callee", text=text, lang="en-US")],
+        caller_lang="en-US",
+    )
+    assert out.status == InquiryStatus.CONFIRMED
+    assert out.confidence >= 0.85
+    assert out.follow_up_needed is False
+    assert out.evidence_quote == text
+
+
+def test_real_call_turn_clear_yes_ignores_unrelated_negation_sentence():
+    turn = TranscriptTurn(speaker="callee", text=_REAL_CALL_TURN, lang="en-US")
+    out = extract_evidence([turn], caller_lang="en-US")
+    assert out.status == InquiryStatus.CONFIRMED
+    assert out.confidence == 0.90
+    assert out.follow_up_needed is False
+    assert "not a real store inquiry" in out.evidence_quote
+    assert "yes, we have it in stock" in out.evidence_quote.lower()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Yes, I think we have it in stock.", InquiryStatus.UNCERTAIN),
+        ("Maybe we have it in stock next Tuesday.", InquiryStatus.UNCERTAIN),
+        ("Sorry, that item is sold out.", InquiryStatus.DENIED),
+        ("No, we don't have it; it's sold out.", InquiryStatus.DENIED),
+    ],
+)
+def test_hedge_and_clear_no_keep_honesty_rule(text: str, expected: InquiryStatus):
+    out = extract_evidence(
+        [TranscriptTurn(speaker="callee", text=text, lang="en-US")],
+        caller_lang="en-US",
+    )
+    assert out.status == expected
+    assert out.evidence_quote == text

@@ -544,3 +544,71 @@ def test_loopback_pre_dial_guard_allowlists_only_the_judge_number():
     assert JudgeLineConfig(silence_timeout_sec=1).silence_timeout_sec == 5
     assert JudgeLineConfig(silence_timeout_sec=999).silence_timeout_sec == 120
     assert JudgeLineConfig().silence_timeout_sec == 20
+
+
+_REAL_CALL_TURN = (
+    "I'm-- Oh, um, hi. Just, you know, calling on behalf of Bindlebutt as an AI assistant. "
+    "I should mention this is strictly a test simulation, not a real store inquiry. "
+    "But, um, for this test, yes, we have it in stock and ready for pickup today"
+)
+
+
+@pytest.mark.parametrize(
+    "yes_answer",
+    [
+        "Yes",
+        "Yes, we have it in stock and ready for pickup today.",
+        _REAL_CALL_TURN,
+    ],
+)
+def test_clear_yes_is_confirmed_and_flow_asks_hold(yes_answer: str):
+    flow = JudgeLineFlow(
+        caller_number="+15550199",
+        config=JudgeLineConfig(live_mode=True, item="Trail Shoes"),
+        authorized=True,
+    )
+    flow.start()
+    flow.choose_language("1")
+    ask_hold = flow.handle_callee_text(yes_answer)
+    assert ask_hold.stage == JudgeStage.AWAIT_HOLD_ANSWER
+    assert ask_hold.prompt is not None
+    assert ask_hold.prompt.kind == "ask_hold"
+    assert "hold one" in ask_hold.prompt.text
+    assert ask_hold.call_result is None
+
+    summary = flow.handle_callee_text("Yes, we can hold one for two hours.")
+    assert summary.stage == JudgeStage.AWAIT_SUMMARY_PLAYBACK
+    assert summary.call_result is not None
+    assert summary.call_result.status == InquiryStatus.CONFIRMED
+    assert summary.prompt is not None
+    assert "in stock" in summary.prompt.text
+    assert "can hold one for two hours" in summary.prompt.text
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected_status", "expect_hold"),
+    [
+        ("Sorry, that item is sold out.", InquiryStatus.DENIED, False),
+        ("I think we have it in stock.", InquiryStatus.UNCERTAIN, False),
+        ("Maybe next Tuesday we'll get a shipment.", InquiryStatus.UNCERTAIN, False),
+    ],
+)
+def test_clear_no_and_hedge_skip_hold_step(
+    answer: str,
+    expected_status: InquiryStatus,
+    expect_hold: bool,
+):
+    flow = JudgeLineFlow(
+        caller_number="+15550199",
+        config=JudgeLineConfig(live_mode=True, item="Trail Shoes"),
+        authorized=True,
+    )
+    flow.start()
+    flow.choose_language("1")
+    update = flow.handle_callee_text(answer)
+    assert update.stage == JudgeStage.AWAIT_SUMMARY_PLAYBACK
+    assert update.call_result is not None
+    assert update.call_result.status == expected_status
+    assert (update.prompt is not None and update.prompt.kind == "ask_hold") is expect_hold
+    assert update.prompt is not None
+    assert update.prompt.kind == "summary"

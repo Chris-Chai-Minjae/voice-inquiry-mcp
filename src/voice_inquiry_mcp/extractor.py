@@ -107,6 +107,8 @@ _NEGATION_RE = re.compile(
     r"않|못|없|아니|ない|なく|ません|かねる)",
     re.IGNORECASE,
 )
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+_YES_RE = re.compile(r"\byes\b|\b네\b|\bはい\b", re.IGNORECASE)
 
 # Clear confirmation patterns (only used when NO uncertain/denied marker is present).
 _CONFIRMED_PATTERNS = (
@@ -137,6 +139,18 @@ _CONFIRMED_PATTERNS = (
 )
 
 
+def _has_confirmed(lower: str) -> bool:
+    return any(p in lower for p in _CONFIRMED_PATTERNS) or bool(_YES_RE.search(lower))
+
+
+def _has_negated_confirmation(quote: str) -> bool:
+    for sentence in _SENTENCE_SPLIT_RE.split(quote):
+        lower = sentence.lower()
+        if _has_confirmed(lower) and _NEGATION_RE.search(sentence):
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class ExtractionOutput:
     status: InquiryStatus
@@ -159,7 +173,7 @@ def _translate_quote(quote: str, source_lang: str, target_lang: str) -> str:
         return f"[Uncertain / needs follow-up] {quote}"
     if any(p in lower for p in _DENIED_PATTERNS):
         return f"[Out of stock / denied] {quote}"
-    if any(p in lower for p in _CONFIRMED_PATTERNS):
+    if _has_confirmed(lower):
         return f"[In stock / confirmed] {quote}"
     return quote
 
@@ -210,8 +224,8 @@ def extract_evidence(
     # confirmation phrase ALWAYS fail closed to `uncertain` (never `confirmed`).
     has_uncertain = any(p in lower for p in _UNCERTAIN_PATTERNS)
     has_denied = any(p in lower for p in _DENIED_PATTERNS)
-    has_confirmed = any(p in lower for p in _CONFIRMED_PATTERNS)
-    has_negation = bool(_NEGATION_RE.search(quote))
+    has_confirmed = _has_confirmed(lower)
+    has_negation = _has_negated_confirmation(quote)
 
     if has_uncertain or (has_denied and has_confirmed) or (has_confirmed and has_negation):
         return ExtractionOutput(
