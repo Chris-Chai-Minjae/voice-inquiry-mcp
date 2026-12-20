@@ -749,6 +749,14 @@ def _require_livekit_agents() -> Any:
 
 async def entrypoint(ctx: Any) -> None:
     """LiveKit Cloud worker entrypoint for `agent_name='voice-inquiry-mcp'`."""
+    from voice_inquiry_mcp.judge_line import judge_live_mode_enabled
+
+    if judge_live_mode_enabled():
+        from voice_inquiry_mcp.judge_voice import live_entrypoint
+
+        await live_entrypoint(ctx, role="inquiry")
+        return
+
     config = LiveKitAgentConfig.from_env()
     payload = InquiryJobPayload.from_json(getattr(ctx.job, "metadata", "") or "")
     runtime = InquirySessionRuntime(payload=payload, config=config)

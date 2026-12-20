@@ -1,0 +1,7 @@
+pydantic>=2.0
+mcp>=1.0
+livekit>=1.2.0
+livekit-api>=0.7
+livekit-agents>=1.2.0
+livekit-plugins-elevenlabs>=1.2.0
+livekit-plugins-silero>=1.2.0
