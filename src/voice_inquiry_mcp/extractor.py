@@ -455,6 +455,55 @@ def _translate_quote(
     return f"{_label_for_status(fallback)} {quote}"
 
 
+_HOLD_KEYWORDS = ("hold", "보류", "お取り置き", "取り置き", "取り置")
+
+
+def is_hold_only_turn(text: str) -> bool:
+    lower = (text or "").lower()
+    if not any(k in lower for k in _HOLD_KEYWORDS):
+        return False
+    return not (
+        any(p in lower for p in _CONFIRMED_PATTERNS)
+        or any(p in lower for p in _DENIED_PATTERNS)
+    )
+
+
+def _normalize_lang_code(lang: str | None, default: str = "en-US") -> str:
+    raw = (lang or "").strip().lower()
+    if raw.startswith("ko"):
+        return "ko-KR"
+    if raw.startswith("ja"):
+        return "ja-JP"
+    if raw.startswith("en"):
+        return "en-US"
+    return default if default in ("en-US", "ko-KR", "ja-JP") else "en-US"
+
+
+def transcript_language(
+    transcript: list[TranscriptTurn],
+    default: str = "en-US",
+) -> str:
+    for turn in reversed(transcript):
+        if turn.speaker == "callee" and (turn.lang or "").strip():
+            return _normalize_lang_code(turn.lang, default)
+    return default
+
+
+def transcript_has_retraction(transcript: list[TranscriptTurn]) -> bool:
+    seen_confirmed = False
+    for turn in transcript:
+        if turn.speaker != "callee" or not turn.text.strip():
+            continue
+        if is_hold_only_turn(turn.text):
+            continue
+        out = extract_evidence([turn], allow_bare_affirmative=True)
+        if out.status == InquiryStatus.CONFIRMED:
+            seen_confirmed = True
+        elif seen_confirmed:
+            return True
+    return False
+
+
 def _extract_best_callee_quote(transcript: list[TranscriptTurn]) -> tuple[str, str]:
     callee_turns = [t for t in transcript if t.speaker == "callee" and t.text.strip()]
     if not callee_turns:
@@ -462,7 +511,10 @@ def _extract_best_callee_quote(transcript: list[TranscriptTurn]) -> tuple[str, s
     # Prefer the most informative recent callee turn (skip bare greetings if others exist).
     greetings = {"hello", "hi", "여보세요", "もしもし", "안녕하세요"}
     substantive = [
-        t for t in callee_turns if t.text.strip().rstrip(".!?,").lower() not in greetings
+        t
+        for t in callee_turns
+        if t.text.strip().rstrip(".!?,").lower() not in greetings
+        and not is_hold_only_turn(t.text)
     ]
     chosen = substantive[-1] if substantive else callee_turns[-1]
     return chosen.text.strip(), chosen.lang

@@ -574,6 +574,7 @@ class JudgeScript:
     ask_hold: str
     summary_confirmed: str
     summary_confirmed_no_hold: str
+    summary_confirmed_hold_unknown: str
     summary_denied: str
     summary_uncertain: str
     farewell: str
@@ -598,6 +599,9 @@ _JUDGE_SCRIPTS: dict[str, JudgeScript] = {
         summary_confirmed_no_hold=(
             "Here is the result: {store} has {item} in stock but cannot hold one for {hold}."
         ),
+        summary_confirmed_hold_unknown=(
+            "Here is the result: {store} has {item} in stock."
+        ),
         summary_denied="Here is the result: {store} does not have {item} in stock right now.",
         summary_uncertain="Here is the result: stock is uncertain and I will need to follow up.",
         farewell="Thank you for your time. Goodbye!",
@@ -620,6 +624,9 @@ _JUDGE_SCRIPTS: dict[str, JudgeScript] = {
         summary_confirmed_no_hold=(
             "확인 결과, {store}에 {item} 재고는 있지만 {hold} 동안 보류는 어렵습니다."
         ),
+        summary_confirmed_hold_unknown=(
+            "확인 결과, {store}에 {item} 재고가 있습니다."
+        ),
         summary_denied="확인 결과, {store}에 {item} 재고가 없습니다.",
         summary_uncertain="확인 결과, 재고가 불확실해서 다시 확인이 필요합니다.",
         farewell="확인해 주셔서 감사합니다. 안녕히 계세요.",
@@ -641,6 +648,9 @@ _JUDGE_SCRIPTS: dict[str, JudgeScript] = {
         ),
         summary_confirmed_no_hold=(
             "確認結果、{store}に{item}の在庫はありますが、{hold}のお取り置きは難しいです。"
+        ),
+        summary_confirmed_hold_unknown=(
+            "確認結果、{store}に{item}の在庫があります。"
         ),
         summary_denied="確認結果、{store}に{item}の在庫はありません。",
         summary_uncertain="確認結果、在庫は不確実で、再度確認が必要です。",
@@ -674,6 +684,7 @@ def build_judge_script(
         ask_hold=template.ask_hold.format(**values),
         summary_confirmed=template.summary_confirmed.format(**values),
         summary_confirmed_no_hold=template.summary_confirmed_no_hold.format(**values),
+        summary_confirmed_hold_unknown=template.summary_confirmed_hold_unknown.format(**values),
         summary_denied=template.summary_denied.format(**values),
         summary_uncertain=template.summary_uncertain.format(**values),
         farewell=template.farewell,

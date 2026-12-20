@@ -792,11 +792,15 @@ async def entrypoint(ctx: Any) -> None:
 
 def build_worker_options(config: LiveKitAgentConfig | None = None) -> Any:
     """Build LiveKit `WorkerOptions` pinned to `agent_name='voice-inquiry-mcp'`."""
+    from voice_inquiry_mcp.judge_voice import prewarm_judge_worker
+
     cfg = config or LiveKitAgentConfig.from_env()
     agents = _require_livekit_agents()
     return agents.WorkerOptions(
         entrypoint_fnc=entrypoint,
         agent_name=cfg.agent_name,
+        prewarm_fnc=prewarm_judge_worker,
+        num_idle_processes=1,
     )
 
 
