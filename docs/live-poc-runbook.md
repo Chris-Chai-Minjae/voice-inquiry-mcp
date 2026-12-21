@@ -257,16 +257,24 @@ Current blocker: Twilio returns **32203 Call blocked by Twilio, Phone number is 
 
 | Check | Result |
 | --- | --- |
-| `python3 -m pytest -q` | 721 passed, 1 skipped (includes the 152-case R1 table, 129-case held-out table, 21-case pre-negation table, and 95-case Table D) |
-| Realtime judge WebRTC, long real-call answer | Fixed opening, fixed hold question (confirmed + hold required), code-spoken gated confirmed summary, fixed goodbye; tool + extractor agreed; `summary_verbatim=true`, `assistant_item_matched=true`; all assistant items `source=code` |
-| Realtime judge WebRTC, "Hi there" then answer | One code re-ask (`non_answer_reask`), hold question, gated confirmed summary, goodbye; hyphenated ASR "pick-up" still confirms |
-| Realtime judge WebRTC, "Yes." then "Actually no, it is sold out." | Hold question after the bare yes, then retraction downgraded to uncertain (never confirmed) |
-| Realtime judge WebRTC, "It isn't in stock." | Gated uncertain summary, never confirmed |
-| Realtime judge WebRTC, Korean caller | Korean hold question, Korean gated confirmed summary, Korean goodbye |
-| Realtime judge WebRTC, "We'd hold it, but we're out." | Hold question, then gated uncertain summary (never confirmed) |
+| `python3 -m pytest -q` | 416 passed, 1 skipped (`/tmp/vimcp-pr9-venv`; classifier, veto, gate, voice and normalization tests) |
+| `scripts/eval_judge_classifier.py` (real `openai/gpt-4o-mini`, gate tool=confirmed) | A: 0 false confirms / 0 missed (152); B: 0/0 (129); C: 0/26 false confirms; D: 0/0 (95); E: 0 false confirms / 1 missed (65; one 3 s timeout → `classifier_error` → uncertain); H: 0/0 (32); latency p50 1362 ms, p95 1782 ms over 500 calls (2 timeouts fail closed) |
+| Deployed build | Version `cg9y7CmcCSfz` from a clean `git archive HEAD` of commit `78a5a89` (tree `dfc634b78ae96c79f5b8f991a6b3e76f6c149afb`); superseded `71f3db9`/`8W8novytAves` (tree `5a6e87b`) after the evidence hyphenation fix |
+| Realtime judge WebRTC, long real-call answer | Fixed opening, fixed hold question, code-spoken gated confirmed summary with hold, fixed goodbye; classifier confirmed/agreed (892/468 ms), evidence ok, no veto; `spoken_summary == gated_summary`; all assistant items `source=code` |
+| Realtime judge WebRTC, "Hi there" then answer | One code re-ask (`non_answer_reask`), then hold question, confirmed summary with hold, goodbye; hyphenated ASR "pick-up" passed the evidence check |
+| Realtime judge WebRTC, "Yes." then "Actually no, it is sold out." | First "Yes." confirmed + hold question; retraction turn: tool and classifier both not in stock → denied summary (never confirmed) |
+| Realtime judge WebRTC, "It isn't in stock." | Tool and classifier both not in stock → denied summary (never confirmed); veto negation logged |
+| Realtime judge WebRTC, Korean caller | Korean hold question, Korean gated confirmed summary, Korean goodbye; confirmed with hold |
+| Realtime judge WebRTC, "We'd hold it, but we're out." | Hold question, hold-turn re-check/classifier not in stock → `retraction` → uncertain summary (never confirmed) |
+| Realtime judge WebRTC, "We have them in stock." | Confirmed with hold; evidence ok, no veto |
+| Realtime judge WebRTC, "I can't guarantee it, but we have it in stock." | Classifier uncertain + veto negation → uncertain summary |
+| Realtime judge WebRTC, "Yes, we have it." then "Sure, I'll put one aside for you." | Confirmed with hold; classifier stock confirmed/hold agreed, evidence ok |
+| Realtime judge WebRTC, "They have it in stock." | Veto third-party possessor (`veto_third_party`) → uncertain summary (never confirmed) |
+| Realtime judge WebRTC, Korean "네, 트레일 슈즈 재고 있어요." | Confirmed with Korean hold question and Korean summary |
+| Realtime judge WebRTC, Japanese "はい、在庫あります。" | Confirmed with Japanese hold question and Japanese summary |
+| R5 production logs (12 calls) | `tts_text_dropped=0`, `transcript_text_dropped=2` (both non-whitelisted model text in the Korean call, dropped by `transcription_node`), `tts_error=0`, `classifier_error=0`; 45/45 `assistant_speech` items `source=code` with `ungated_stock_claim=false`; `spoken_summary == gated_summary` in 12/12; production classifier latency p50 995 ms, p95 1419 ms (21 calls) |
 | Realtime judge WebRTC, bare "Yes." to hold question | Hold agreed, gated confirmed summary ("can hold one for two hours"), goodbye |
 | Realtime judge WebRTC, 20 s silence | Code-spoken goodbye after `silence_timeout_sec=20.0`, `end_reason=silence_timeout` |
-| R4 production logs | Only whitelisted code TTS lines (`assistant_speech source=code`, `ungated_stock_claim=false`), `spoken_summary == gated_summary` for all six calls, no ungated model speech or TTS errors |
 | Mock store agent E2E over WebRTC | ARS `1 → 2`, hold prompt, human greeting, confirmed answer, farewell; transcript verified |
 | Per-caller daily cap E2E (same caller, 4 calls) | Calls 1–3 spoke the language menu; call 4 spoke the blocked message and disconnected |
 | PSTN loopback + recording | **Blocked, not verified** — Twilio error 32203 (missing US Business Profile); origination and loopback-only recording are set; no recording exists |
