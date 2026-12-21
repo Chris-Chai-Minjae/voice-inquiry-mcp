@@ -996,3 +996,33 @@ def test_disagreeing_denied_or_uncertain_tool_never_overrides_confirmed_transcri
                 tool_status,
                 decision,
             )
+
+
+@pytest.mark.parametrize(
+    ("transcript", "model_quote"),
+    [
+        (
+            "Yes, we have it in stock and ready for pick-up today.",
+            "Yes, we have it in stock and ready for pickup today.",
+        ),
+        (
+            "We have it in-stock right now.",
+            "We have it in stock right now.",
+        ),
+        (
+            "We have Trail-Shoes in stock.",
+            "We have Trail Shoes in stock.",
+        ),
+    ],
+)
+def test_evidence_check_tolerates_asr_hyphenation(transcript, model_quote):
+    gate = RealtimeJudgeGate(JudgeLineConfig(live_mode=True, item="Trail Shoes"))
+    gate.record_callee_turn(transcript, language="en-US")
+    decision = gate.record_stock_result(
+        "confirmed",
+        model_quote,
+        None,
+        classifier=verdict("confirmed", "not_asked"),
+    )
+    assert decision.final_status == InquiryStatus.CONFIRMED
+    assert decision.evidence_ok is True

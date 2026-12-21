@@ -266,6 +266,9 @@ def _normalize_text(text: Any) -> str:
     return clean.strip("\"'“”‘’ ")
 
 
+_HYPHEN_JOIN_RE = re.compile(r"(?<=[A-Za-z0-9])[-–—－−](?=[A-Za-z0-9])")
+
+
 def _normalize_evidence_text(text: Any) -> str:
     return _normalize_text(text).strip(".,!?;:。、！？")
 
@@ -440,33 +443,65 @@ class RealtimeJudgeGate:
         )
 
     @classmethod
+    def _token_window_overlap(
+        cls, quote_tokens: list[str], hay_tokens: list[str]
+    ) -> tuple[float, bool]:
+        if len(quote_tokens) > len(hay_tokens):
+            ratio = difflib.SequenceMatcher(
+                None, quote_tokens, hay_tokens, autojunk=False
+            ).ratio()
+            return (
+                ratio,
+                cls._negation_tokens(quote_tokens)
+                == cls._negation_tokens(hay_tokens),
+            )
+        best_ratio = 0.0
+        best_negation_ok = True
+        for start in range(0, len(hay_tokens) - len(quote_tokens) + 1):
+            window = hay_tokens[start : start + len(quote_tokens)]
+            ratio = difflib.SequenceMatcher(
+                None, quote_tokens, window, autojunk=False
+            ).ratio()
+            if ratio > best_ratio:
+                best_ratio = ratio
+                best_negation_ok = cls._negation_tokens(
+                    quote_tokens
+                ) == cls._negation_tokens(window)
+        return best_ratio, best_negation_ok
+
+    @classmethod
     def _ordered_overlap(cls, quote_norm: str, haystack: str) -> tuple[float, bool]:
         if quote_norm.isascii():
             quote_tokens = re.findall(r"[a-z0-9']+", quote_norm)
-            hay_tokens = re.findall(r"[a-z0-9']+", haystack)
             if len(quote_tokens) < 2:
                 return 0.0, True
-            if len(quote_tokens) > len(hay_tokens):
-                ratio = difflib.SequenceMatcher(
-                    None, quote_tokens, hay_tokens, autojunk=False
-                ).ratio()
-                return (
-                    ratio,
-                    cls._negation_tokens(quote_tokens)
-                    == cls._negation_tokens(hay_tokens),
-                )
+            joined_quote = re.findall(
+                r"[a-z0-9']+", _HYPHEN_JOIN_RE.sub("", quote_norm)
+            )
+            quote_variants = [quote_tokens]
+            if joined_quote != quote_tokens:
+                quote_variants.append(joined_quote)
+            hay_tokens = re.findall(r"[a-z0-9']+", haystack)
+            joined_hay = re.findall(r"[a-z0-9']+", _HYPHEN_JOIN_RE.sub("", haystack))
+            hay_variants = [hay_tokens]
+            if joined_hay != hay_tokens:
+                hay_variants.append(joined_hay)
             best_ratio = 0.0
             best_negation_ok = True
-            for start in range(0, len(hay_tokens) - len(quote_tokens) + 1):
-                window = hay_tokens[start : start + len(quote_tokens)]
-                ratio = difflib.SequenceMatcher(
-                    None, quote_tokens, window, autojunk=False
-                ).ratio()
-                if ratio > best_ratio:
-                    best_ratio = ratio
-                    best_negation_ok = cls._negation_tokens(
-                        quote_tokens
-                    ) == cls._negation_tokens(window)
+            for variant_quote in quote_variants:
+                if len(variant_quote) < 2:
+                    continue
+                for variant_hay in hay_variants:
+                    ratio, negation_ok = cls._token_window_overlap(
+                        variant_quote, variant_hay
+                    )
+                    if ratio > best_ratio or (
+                        ratio == best_ratio
+                        and negation_ok
+                        and not best_negation_ok
+                    ):
+                        best_ratio = ratio
+                        best_negation_ok = negation_ok
             return best_ratio, best_negation_ok
         compact = re.sub(r"\s+", "", quote_norm)
         hay_compact = re.sub(r"\s+", "", haystack)
