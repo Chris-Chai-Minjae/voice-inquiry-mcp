@@ -8,9 +8,14 @@ from typing import Literal
 
 from voice_inquiry_mcp.classifier import ClassifierHold, ClassifierOutput, ClassifierStock
 from voice_inquiry_mcp.etiquette import EtiquetteGate, load_etiquette_policy
-from voice_inquiry_mcp.extractor import extract_evidence, render_sms_receipt
+from voice_inquiry_mcp.extractor import (
+    extraction_from_gate_outcome,
+    render_sms_receipt,
+)
 from voice_inquiry_mcp.hold_detector import HoldDetector
 from voice_inquiry_mcp.ivr import IvrNavigator
+from voice_inquiry_mcp.judge_line import JudgeLineConfig
+from voice_inquiry_mcp.judge_realtime import evaluate_stock_gate
 from voice_inquiry_mcp.models import (
     CallResult,
     InquiryStatus,
@@ -343,11 +348,21 @@ def run_sandbox_call(
         evidence_quote=callee_reply,
         reason="scripted sandbox outcome",
     )
-    extracted = extract_evidence(
+    gate_outcome = evaluate_stock_gate(
         transcript,
-        caller_lang=caller_lang,
-        sip_status=200,
         classifier=scripted_verdict,
+        tool_status=None,
+        config=JudgeLineConfig(
+            live_mode=not dry_run,
+            item=item,
+            store_name=target_name,
+        ),
+        caller_lang=caller_lang,
+        allow_reask=False,
+        allow_hold_question=False,
+    )
+    extracted = extraction_from_gate_outcome(
+        gate_outcome, transcript, caller_lang=caller_lang
     )
     sip_diag = diagnose_sip_error(200, check.normalized_number, "OK")
     receipt = render_sms_receipt(

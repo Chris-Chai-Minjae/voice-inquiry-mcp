@@ -119,7 +119,7 @@ def test_real_call_turn_is_confirmed_and_hold_is_resolved_by_classifier():
         "confirmed",
         REAL_CALL_TURN,
         None,
-        classifier=verdict("confirmed", "not_asked"),
+        classifier=verdict("confirmed", "not_asked", evidence_quote=REAL_CALL_TURN),
     )
     assert pending.final_status == InquiryStatus.CONFIRMED
     assert pending.classifier_status == ClassifierStock.CONFIRMED
@@ -135,7 +135,7 @@ def test_real_call_turn_is_confirmed_and_hold_is_resolved_by_classifier():
         "confirmed",
         REAL_CALL_TURN,
         True,
-        classifier=verdict("confirmed", "agreed"),
+        classifier=verdict("confirmed", "agreed", evidence_quote=REAL_CALL_TURN),
     )
     assert done.final_status == InquiryStatus.CONFIRMED
     assert done.hold is True
@@ -163,7 +163,7 @@ def test_hold_declined_keeps_confirmed_stock_without_hold_claim():
         "confirmed",
         "Yes, we have it in stock.",
         False,
-        classifier=verdict("confirmed", "declined"),
+        classifier=verdict("confirmed", "declined", evidence_quote="Yes, we have it in stock."),
     )
     assert decision.final_status == InquiryStatus.CONFIRMED
     assert decision.hold is False
@@ -180,7 +180,7 @@ def test_unclear_hold_keeps_confirmed_stock_with_hold_unknown_summary():
             "confirmed",
             "Yes, we have it in stock.",
             None,
-            classifier=verdict("confirmed", "not_asked"),
+            classifier=verdict("confirmed", "not_asked", evidence_quote="Yes, we have it in stock."),
         ).needs_hold_question
         is True
     )
@@ -189,7 +189,7 @@ def test_unclear_hold_keeps_confirmed_stock_with_hold_unknown_summary():
         "confirmed",
         "Yes, we have it in stock.",
         None,
-        classifier=verdict("confirmed", "unclear"),
+        classifier=verdict("confirmed", "unclear", evidence_quote="Yes, we have it in stock."),
     )
     assert decision.final_status == InquiryStatus.CONFIRMED
     assert decision.hold is None
@@ -208,14 +208,14 @@ def test_conditional_hold_downgrades_to_uncertain():
         "confirmed",
         "Yes, we have it in stock.",
         None,
-        classifier=verdict("confirmed", "not_asked"),
+        classifier=verdict("confirmed", "not_asked", evidence_quote="Yes, we have it in stock."),
     )
     gate.record_callee_turn("It depends on the situation.")
     decision = gate.record_stock_result(
         "confirmed",
         "Yes, we have it in stock.",
         True,
-        classifier=verdict("confirmed", "conditional"),
+        classifier=verdict("confirmed", "conditional", evidence_quote="Yes, we have it in stock."),
     )
     assert decision.final_status == InquiryStatus.UNCERTAIN
     assert decision.gate_reason == "hold_conditional"
@@ -229,14 +229,14 @@ def test_late_stock_retraction_on_hold_turn_becomes_uncertain():
         "confirmed",
         "Yes, we have it in stock.",
         None,
-        classifier=verdict("confirmed", "not_asked"),
+        classifier=verdict("confirmed", "not_asked", evidence_quote="Yes, we have it in stock."),
     )
     gate.record_callee_turn("Actually no, it's sold out.")
     decision = gate.record_stock_result(
         "confirmed",
         "Yes, we have it in stock.",
         True,
-        classifier=verdict("confirmed", "unclear"),
+        classifier=verdict("confirmed", "unclear", evidence_quote="Yes, we have it in stock."),
     )
     assert decision.final_status == InquiryStatus.UNCERTAIN
     assert decision.gate_reason == "retraction"
@@ -254,7 +254,7 @@ def test_stock_retraction_and_veto_only_downgrade_confirms():
         "confirmed",
         "Yes.",
         True,
-        classifier=verdict("confirmed", "agreed"),
+        classifier=verdict("confirmed", "agreed", evidence_quote="Yes."),
     )
     assert decision.final_status == InquiryStatus.UNCERTAIN
     assert decision.gate_reason.startswith("veto_")
@@ -373,7 +373,11 @@ def test_both_opinions_denied_returns_denied():
         "denied",
         "Sorry, that item is sold out.",
         None,
-        classifier=verdict("not_in_stock", "not_asked"),
+        classifier=verdict(
+            "not_in_stock",
+            "not_asked",
+            evidence_quote="Sorry, that item is sold out.",
+        ),
     )
     assert decision.final_status == InquiryStatus.DENIED
     assert decision.agreement is True
@@ -387,7 +391,7 @@ def test_veto_classifier_confirms_with_tool_confirmed_but_rules_block():
         "confirmed",
         "I can't guarantee it, but we have it in stock.",
         None,
-        classifier=verdict("confirmed", "not_asked"),
+        classifier=verdict("confirmed", "not_asked", evidence_quote="I can't guarantee it, but we have it in stock."),
     )
     assert decision.final_status == InquiryStatus.UNCERTAIN
     assert decision.vetoed is True
@@ -428,7 +432,7 @@ def test_korean_and_japanese_summaries_use_the_caller_language():
         "confirmed",
         "네, 재고 있습니다.",
         True,
-        classifier=verdict("confirmed", "agreed"),
+        classifier=verdict("confirmed", "agreed", evidence_quote="네, 재고 있습니다."),
     )
     assert ko_decision.final_status == InquiryStatus.CONFIRMED
     assert ko_decision.summary_lang == "ko-KR"
@@ -444,7 +448,7 @@ def test_korean_and_japanese_summaries_use_the_caller_language():
         "confirmed",
         "はい、在庫あります。",
         None,
-        classifier=verdict("confirmed", "not_asked"),
+        classifier=verdict("confirmed", "not_asked", evidence_quote="はい、在庫あります。"),
     )
     assert ja_decision.final_status == InquiryStatus.CONFIRMED
     assert ja_decision.needs_hold_question is True
@@ -567,7 +571,7 @@ def test_gate_marks_summary_spoken_and_final_payload_logs_fields():
         "confirmed",
         "Yes, we have it in stock.",
         True,
-        classifier=verdict("confirmed", "agreed"),
+        classifier=verdict("confirmed", "agreed", evidence_quote="Yes, we have it in stock."),
     )
     gate.mark_summary_spoken()
     gate.mark_finished("completed")
@@ -601,7 +605,7 @@ def test_tool_result_evidence_must_match_the_transcript():
         "confirmed",
         "Yes, we have it in stock and ready for pickup.",
         True,
-        classifier=verdict("confirmed", "not_asked"),
+        classifier=verdict("confirmed", "not_asked", evidence_quote="Yes, we have it in stock."),
     )
     assert mismatched.final_status == InquiryStatus.UNCERTAIN
     assert mismatched.gate_reason == "evidence_mismatch"
@@ -609,7 +613,7 @@ def test_tool_result_evidence_must_match_the_transcript():
         "confirmed",
         "we have it in stock",
         True,
-        classifier=verdict("confirmed", "not_asked"),
+        classifier=verdict("confirmed", "not_asked", evidence_quote="Yes, we have it in stock."),
     )
     assert exact.final_status == InquiryStatus.CONFIRMED
 
@@ -622,7 +626,7 @@ def test_extractor_ignores_a_hold_answer_when_checking_stock_transcript():
         ),
     ]
     out = extract_evidence(
-        transcript, caller_lang="en-US", classifier=verdict("confirmed", "agreed")
+        transcript, caller_lang="en-US", classifier=verdict("confirmed", "agreed", evidence_quote="Yes, we have it in stock.")
     )
     assert out.status == InquiryStatus.CONFIRMED
 
@@ -639,7 +643,7 @@ def test_unpunctuated_realtime_transcript_still_confirms_the_real_call_turn():
         "confirmed",
         transcript,
         True,
-        classifier=verdict("confirmed", "agreed"),
+        classifier=verdict("confirmed", "agreed", evidence_quote=transcript),
     )
     assert decision.classifier_status == ClassifierStock.CONFIRMED
     assert decision.agreement is True
@@ -675,7 +679,7 @@ def test_realtime_evidence_quote_with_period_only_after_assistant_confirms():
     out = extract_evidence(
         [TranscriptTurn(speaker="callee", text=quote, lang="en-US")],
         caller_lang="en-US",
-        classifier=verdict("confirmed", "agreed"),
+        classifier=verdict("confirmed", "agreed", evidence_quote=quote),
     )
     assert out.status == InquiryStatus.CONFIRMED
     gate = RealtimeJudgeGate(JudgeLineConfig(live_mode=True, item="Trail Shoes"))
@@ -684,7 +688,7 @@ def test_realtime_evidence_quote_with_period_only_after_assistant_confirms():
         "confirmed",
         quote,
         True,
-        classifier=verdict("confirmed", "agreed"),
+        classifier=verdict("confirmed", "agreed", evidence_quote=quote),
     )
     assert decision.final_status == InquiryStatus.CONFIRMED
     assert decision.agreement is True
@@ -714,7 +718,7 @@ def test_clear_hold_answers_count_as_hold_agreed(hold_answer, expected_summary_p
         "confirmed",
         "Yes, we have it in stock.",
         None,
-        classifier=verdict("confirmed", "not_asked"),
+        classifier=verdict("confirmed", "not_asked", evidence_quote="Yes, we have it in stock."),
     )
     assert first.final_status == InquiryStatus.CONFIRMED
     assert first.needs_hold_question is True
@@ -726,7 +730,7 @@ def test_clear_hold_answers_count_as_hold_agreed(hold_answer, expected_summary_p
         "confirmed",
         "Yes, we have it in stock.",
         True,
-        classifier=verdict("confirmed", "agreed"),
+        classifier=verdict("confirmed", "agreed", evidence_quote="Yes, we have it in stock."),
     )
     assert done.final_status == InquiryStatus.CONFIRMED, done
     assert done.agreement is True
@@ -745,14 +749,14 @@ def test_hold_answers_must_match_tool_and_hold_retraction_fails_closed():
         "confirmed",
         "Yes, we have it in stock.",
         None,
-        classifier=verdict("confirmed", "not_asked"),
+        classifier=verdict("confirmed", "not_asked", evidence_quote="Yes, we have it in stock."),
     )
     mismatch.record_callee_turn("Yes.")
     decision = mismatch.record_stock_result(
         "confirmed",
         "Yes, we have it in stock.",
         False,
-        classifier=verdict("confirmed", "agreed"),
+        classifier=verdict("confirmed", "agreed", evidence_quote="Yes, we have it in stock."),
     )
     assert decision.final_status == InquiryStatus.UNCERTAIN
     assert decision.gate_reason == "hold_disagreement"
@@ -763,14 +767,14 @@ def test_hold_answers_must_match_tool_and_hold_retraction_fails_closed():
         "confirmed",
         "Yes, we have it in stock.",
         None,
-        classifier=verdict("confirmed", "not_asked"),
+        classifier=verdict("confirmed", "not_asked", evidence_quote="Yes, we have it in stock."),
     )
     declined.record_callee_turn("No, we can't hold it.")
     no_hold = declined.record_stock_result(
         "confirmed",
         "Yes, we have it in stock.",
         False,
-        classifier=verdict("confirmed", "declined"),
+        classifier=verdict("confirmed", "declined", evidence_quote="Yes, we have it in stock."),
     )
     assert no_hold.final_status == InquiryStatus.CONFIRMED
     assert no_hold.hold is False
@@ -783,14 +787,14 @@ def test_hold_answers_must_match_tool_and_hold_retraction_fails_closed():
         "confirmed",
         "Yes, we have it in stock.",
         None,
-        classifier=verdict("confirmed", "not_asked"),
+        classifier=verdict("confirmed", "not_asked", evidence_quote="Yes, we have it in stock."),
     )
     retracted.record_callee_turn("Actually no, it's sold out.")
     gone = retracted.record_stock_result(
         "confirmed",
         "Yes, we have it in stock.",
         True,
-        classifier=verdict("confirmed", "agreed"),
+        classifier=verdict("confirmed", "agreed", evidence_quote="Yes, we have it in stock."),
     )
     assert gone.final_status == InquiryStatus.UNCERTAIN
     assert gone.gate_reason == "retraction"
@@ -805,14 +809,14 @@ def test_stale_transcript_race_fails_closed():
         "confirmed",
         "Yes, we have it in stock.",
         None,
-        classifier=verdict("confirmed", "not_asked"),
+        classifier=verdict("confirmed", "not_asked", evidence_quote="Yes, we have it in stock."),
     )
     assert waiting.needs_hold_question is True
     raced = gate.record_stock_result(
         "confirmed",
         "Yes, we have it in stock.",
         True,
-        classifier=verdict("confirmed", "agreed"),
+        classifier=verdict("confirmed", "agreed", evidence_quote="Yes, we have it in stock."),
     )
     assert raced.final_status == InquiryStatus.UNCERTAIN
     assert raced.gate_reason == "stale_transcript"
@@ -826,7 +830,7 @@ def test_stale_transcript_race_fails_closed():
         "Yes, we have it in stock.",
         True,
         stale_transcript=True,
-        classifier=verdict("confirmed", "agreed"),
+        classifier=verdict("confirmed", "agreed", evidence_quote="Yes, we have it in stock."),
     )
     assert stale.final_status == InquiryStatus.UNCERTAIN
     assert stale.gate_reason == "stale_transcript"
@@ -877,7 +881,7 @@ def test_greeting_or_preamble_reasks_once_then_ends_uncertain():
         "confirmed",
         "Yes, we have it in stock.",
         None,
-        classifier=verdict("confirmed", "not_asked"),
+        classifier=verdict("confirmed", "not_asked", evidence_quote="Hello?"),
     )
     assert answered.final_status == InquiryStatus.CONFIRMED
     assert answered.needs_hold_question is True
@@ -890,7 +894,7 @@ def test_finish_call_refuses_until_gated_summary_spoken_unless_near_cap():
         "confirmed",
         "Yes, we have it in stock.",
         True,
-        classifier=verdict("confirmed", "agreed"),
+        classifier=verdict("confirmed", "agreed", evidence_quote="Yes, we have it in stock."),
     )
     assert decision.summary_text is not None
     refused = gate.request_finish("completed")
@@ -910,7 +914,7 @@ def test_finish_call_refuses_until_gated_summary_spoken_unless_near_cap():
         "confirmed",
         "Yes, we have it in stock.",
         True,
-        classifier=verdict("confirmed", "agreed"),
+        classifier=verdict("confirmed", "agreed", evidence_quote="Yes, we have it in stock."),
     )
     allowed = near_cap.request_finish("max_duration", near_cap=True)
     assert allowed["ok"] is True
@@ -924,7 +928,7 @@ def test_weak_evidence_quote_is_rejected():
         "confirmed",
         "e",
         True,
-        classifier=verdict("confirmed", "not_asked"),
+        classifier=verdict("confirmed", "not_asked", evidence_quote="We have it in stock."),
     )
     assert weak.final_status == InquiryStatus.UNCERTAIN
     assert weak.gate_reason == "evidence_too_weak"
@@ -932,7 +936,7 @@ def test_weak_evidence_quote_is_rejected():
         "confirmed",
         "we have it in stock",
         True,
-        classifier=verdict("confirmed", "not_asked"),
+        classifier=verdict("confirmed", "not_asked", evidence_quote="We have it in stock."),
     )
     assert exact.final_status == InquiryStatus.CONFIRMED
 
@@ -954,7 +958,7 @@ def test_evidence_check_tolerates_minor_asr_differences():
         "confirmed",
         model_quote,
         True,
-        classifier=verdict("confirmed", "agreed"),
+        classifier=verdict("confirmed", "agreed", evidence_quote=transcript),
     )
     assert decision.final_status == InquiryStatus.CONFIRMED
     assert decision.gate_reason == "agreed"
@@ -989,7 +993,7 @@ def test_disagreeing_denied_or_uncertain_tool_never_overrides_confirmed_transcri
                 tool_status,
                 text,
                 False,
-                classifier=verdict("confirmed", "not_asked"),
+                classifier=verdict("confirmed", "not_asked", evidence_quote=text),
             )
             assert decision.final_status == InquiryStatus.UNCERTAIN, (
                 text,
@@ -1022,7 +1026,7 @@ def test_evidence_check_tolerates_asr_hyphenation(transcript, model_quote):
         "confirmed",
         model_quote,
         None,
-        classifier=verdict("confirmed", "not_asked"),
+        classifier=verdict("confirmed", "not_asked", evidence_quote=transcript),
     )
     assert decision.final_status == InquiryStatus.CONFIRMED
     assert decision.evidence_ok is True

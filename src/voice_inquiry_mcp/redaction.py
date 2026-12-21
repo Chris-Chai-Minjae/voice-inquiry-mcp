@@ -11,7 +11,7 @@ _PHONE_CANDIDATE_RE = re.compile(
 )
 
 
-def redact_numbers(value: Any, *, max_chars: int = 1200) -> str:
+def redact_numbers(value: Any, *, max_chars: int | None = 1200) -> str:
     """Mask phone-like number runs and cap the result length."""
 
     def _mask(match: re.Match[str]) -> str:
@@ -19,4 +19,7 @@ def redact_numbers(value: Any, *, max_chars: int = 1200) -> str:
         digits = re.sub(r"\D", "", candidate.translate(_FULLWIDTH_DIGITS))
         return "<number>" if len(digits) >= 7 else candidate
 
-    return _PHONE_CANDIDATE_RE.sub(_mask, str(value or ""))[:max_chars]
+    redacted = _PHONE_CANDIDATE_RE.sub(_mask, str(value or ""))
+    if max_chars is None:
+        return redacted
+    return redacted[:max_chars]

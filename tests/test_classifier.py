@@ -179,3 +179,77 @@ def test_uncertain_factory_shape():
     assert out.reason == "classifier_error"
     assert out.error == "timeout"
     assert out.latency_ms == 3.0
+
+
+def test_prompt_keeps_head_and_tail_of_a_long_turn():
+    head = "HEADSTART " * 70
+    middle = "MIDDLEONLY " * 60
+    tail = "TAILWORD " * 80 + "Actually no, they just sold out."
+    long_turn = head + middle + tail
+    assert len(long_turn) > 1200
+    _, user_prompt = build_classifier_prompt(
+        [TranscriptTurn(speaker="callee", text=long_turn, lang="en-US")]
+    )
+    assert "HEADSTART" in user_prompt
+    assert "Actually no, they just sold out." in user_prompt
+    assert "middle omitted" in user_prompt
+    assert "MIDDLEONLY" not in user_prompt
+
+
+@pytest.mark.asyncio
+async def test_classify_retries_once_within_the_budget():
+    calls = {"count": 0}
+
+    async def flaky_chat(system_prompt, user_prompt, response_model):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise asyncio.TimeoutError
+        return (
+            '{"stock": "confirmed", "hold": "not_asked", '
+            '"evidence_quote": "Yes, we have it.", "reason": "plain"}'
+        )
+
+    classifier = StockAnswerClassifier(timeout=0.2, chat=flaky_chat)
+    out = await classifier.classify(["Yes, we have it."], language="en-US")
+    assert out.stock == ClassifierStock.CONFIRMED
+    assert out.error is None
+    assert calls["count"] == 2
+    assert out.latency_ms < 400
+
+
+@pytest.mark.asyncio
+async def test_classify_retries_invalid_json_once_and_recovers():
+    calls = {"count": 0}
+
+    async def flaky_json(system_prompt, user_prompt, response_model):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return "not json"
+        return (
+            '{"stock": "confirmed", "hold": "not_asked", '
+            '"evidence_quote": "Yes, we have it.", "reason": "plain"}'
+        )
+
+    classifier = StockAnswerClassifier(timeout=1.0, chat=flaky_json)
+    out = await classifier.classify(["Yes, we have it."], language="en-US")
+    assert out.stock == ClassifierStock.CONFIRMED
+    assert out.error is None
+    assert calls["count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_warmup_classifies_once():
+    calls = {"count": 0}
+
+    async def chat(system_prompt, user_prompt, response_model):
+        calls["count"] += 1
+        return (
+            '{"stock": "uncertain", "hold": "unclear", '
+            '"evidence_quote": "", "reason": "greeting"}'
+        )
+
+    classifier = StockAnswerClassifier(chat=chat)
+    out = await classifier.warmup()
+    assert calls["count"] == 1
+    assert out.stock == ClassifierStock.UNCERTAIN
+    assert out.error is None

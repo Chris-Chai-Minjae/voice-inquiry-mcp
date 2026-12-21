@@ -1,7 +1,7 @@
 """Optional LiveKit Cloud realtime voice worker for voice-inquiry-mcp.
 
 This module wraps the core deterministic guards (`EtiquetteGate`, `HoldDetector`,
-`WhisperManager`, `IvrNavigator`, `PreDialGuard`, and `extract_evidence`) behind a
+`WhisperManager`, `IvrNavigator`, `PreDialGuard`, and the shared stock gate) behind a
 LiveKit Cloud worker using an explicit `agent_name="voice-inquiry-mcp"` so it never
 collides with other agents sharing the same LiveKit project.
 
@@ -23,10 +23,21 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from voice_inquiry_mcp.etiquette import EtiquetteGate, HangupDecision
-from voice_inquiry_mcp.classifier import ClassifierOutput
-from voice_inquiry_mcp.extractor import ExtractionOutput, extract_evidence, render_sms_receipt
+from voice_inquiry_mcp.classifier import (
+    ClassifierHold,
+    ClassifierOutput,
+    ClassifierStock,
+    StockAnswerClassifier,
+)
+from voice_inquiry_mcp.extractor import (
+    ExtractionOutput,
+    extraction_from_gate_outcome,
+    render_sms_receipt,
+)
 from voice_inquiry_mcp.hold_detector import HoldDetector, HoldTransition
 from voice_inquiry_mcp.ivr import IvrDecision, IvrNavigator
+from voice_inquiry_mcp.judge_line import JudgeLineConfig
+from voice_inquiry_mcp.judge_realtime import evaluate_stock_gate
 from voice_inquiry_mcp.models import (
     CallResult,
     EtiquetteState,
@@ -249,6 +260,7 @@ class InquirySessionRuntime:
         payload: InquiryJobPayload,
         config: LiveKitAgentConfig | None = None,
         guard: PreDialGuard | None = None,
+        classifier: StockAnswerClassifier | None = None,
     ) -> None:
         self.payload = payload
         self.config = config or LiveKitAgentConfig.from_env()
@@ -264,6 +276,7 @@ class InquirySessionRuntime:
             mode=payload.ivr_mode,
             preset_digits=list(payload.preset_digits),
         )
+        self.classifier = classifier or StockAnswerClassifier()
         self.transcript: list[TranscriptTurn] = []
         self.confidentiality_hits: list[str] = []
         self.last_safety_check: SafetyCheckResult | None = None
@@ -368,6 +381,36 @@ class InquirySessionRuntime:
             remote_hangup=remote_hangup,
         )
 
+    async def classify_transcript(self) -> ClassifierOutput:
+        """Run the independent classifier over the outbound inquiry transcript."""
+        if not self.transcript:
+            return ClassifierOutput(
+                stock=ClassifierStock.UNCERTAIN,
+                hold=ClassifierHold.NOT_ASKED,
+                evidence_quote="",
+                reason="no_answer_turns",
+            )
+        classifier = getattr(self, "classifier", None) or StockAnswerClassifier()
+        return await classifier.classify(
+            self.transcript,
+            item=self.payload.item or "Trail Shoes",
+            language=self.payload.lang,
+        )
+
+    async def finalize_result_async(
+        self,
+        *,
+        sip_status: int | None = 200,
+        duration_sec: float = 0.0,
+    ) -> CallResult:
+        """Classify the transcript, then apply the shared gate for the outbound result."""
+        classifier_output = await self.classify_transcript()
+        return self.finalize_result(
+            sip_status=sip_status,
+            duration_sec=duration_sec,
+            classifier=classifier_output,
+        )
+
     def finalize_result(
         self,
         *,
@@ -376,13 +419,34 @@ class InquirySessionRuntime:
         classifier: ClassifierOutput | None = None,
     ) -> CallResult:
         """Produce the final evidence-backed `CallResult` and SMS Proof Receipt."""
-        extraction: ExtractionOutput = extract_evidence(
-            self.transcript,
-            caller_lang=self.payload.caller_lang,
-            sip_status=sip_status,
-            classifier=classifier,
-        )
         effective_dry_run = self.config.dry_run or self.payload.dry_run
+        if sip_status is not None and sip_status != 200:
+            extraction = ExtractionOutput(
+                status=InquiryStatus.UNCERTAIN,
+                confidence=0.1,
+                evidence_quote=None,
+                translated_quote=None,
+                follow_up_needed=True,
+            )
+        else:
+            gate_outcome = evaluate_stock_gate(
+                self.transcript,
+                classifier=classifier,
+                tool_status=None,
+                config=JudgeLineConfig(
+                    live_mode=not effective_dry_run,
+                    item=self.payload.item or "Trail Shoes",
+                    store_name=self.payload.target_name or "Demo Store",
+                ),
+                caller_lang=self.payload.caller_lang,
+                allow_reask=False,
+                allow_hold_question=False,
+            )
+            extraction = extraction_from_gate_outcome(
+                gate_outcome,
+                self.transcript,
+                caller_lang=self.payload.caller_lang,
+            )
         receipt = render_sms_receipt(
             target_name=self.payload.target_name,
             target_number=self.payload.target_number,
@@ -647,7 +711,7 @@ class LiveKitMediaBridge:
 
         if remote_hangup:
             decision = self.runtime.request_hangup(remote_hangup=True)
-            result = self.runtime.finalize_result(sip_status=200)
+            result = await self.runtime.finalize_result_async(sip_status=200)
             await self.publish_event({"type": "call_result", "result": result.model_dump(mode="json")})
             self.disconnect_reason = reason
             await self._perform_disconnect()
@@ -666,7 +730,7 @@ class LiveKitMediaBridge:
         if decision.allowed and decision.wait_sec > 0:
             await asyncio.sleep(decision.wait_sec)
 
-        result = self.runtime.finalize_result(sip_status=200)
+        result = await self.runtime.finalize_result_async(sip_status=200)
         await self.publish_event({"type": "call_result", "result": result.model_dump(mode="json")})
         self.disconnect_reason = reason
         await self._perform_disconnect()
@@ -780,7 +844,7 @@ async def entrypoint(ctx: Any) -> None:
 
     if dry_run:
         # In dry-run mode we never dial a real SIP trunk; finalize immediately.
-        result = runtime.finalize_result(sip_status=200)
+        result = await runtime.finalize_result_async(sip_status=200)
         await ctx.room.local_participant.publish_data(
             result.model_dump_json().encode("utf-8"),
             reliable=True,

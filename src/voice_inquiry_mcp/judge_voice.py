@@ -24,9 +24,7 @@ from voice_inquiry_mcp.extractor import transcript_language
 from voice_inquiry_mcp.judge_line import (
     JUDGE_LEDGER_SALT_DEFAULT,
     JudgeLineConfig,
-    JudgeLineFlow,
     JudgeLineGuard,
-    JudgeStage,
     LoopbackInquiryFlow,
     LoopbackStage,
     build_judge_script,
@@ -221,56 +219,85 @@ async def _run_loopback_inquiry(
 ) -> None:
     from livekit import api
 
-    target_number = str(
-        meta.get("target_number") or meta.get("judge_number") or config.judge_number or ""
-    ).strip()
-    if not target_number or not config.sip_outbound_trunk_id:
-        logger.error("loopback metadata/trunk missing; cannot place PSTN call")
-        return
+    transport = str(meta.get("transport") or meta.get("callee") or "").strip().lower()
+    webrtc_loopback = transport in ("webrtc", "test_room", "mock_store")
+    if webrtc_loopback:
+        target_number = str(meta.get("target_number") or "webrtc-mock-store").strip()
+    else:
+        target_number = str(
+            meta.get("target_number")
+            or meta.get("judge_number")
+            or config.judge_number
+            or ""
+        ).strip()
+        if not target_number or not config.sip_outbound_trunk_id:
+            logger.error("loopback metadata/trunk missing; cannot place PSTN call")
+            return
     flow = LoopbackInquiryFlow(config=config, target_number=target_number)
     flow.start()
-    pre_dial = check_loopback_target(config, target_number)
-    if not pre_dial.allowed:
-        flow.record_sip_failure(403, "pre-dial guard denied loopback target")
-        logger.warning(
-            "loopback pre-dial blocked",
-            extra={"rule": pre_dial.rule_triggered or "unknown"},
+    if webrtc_loopback:
+        logger.info(
+            "loopback WebRTC test-room mode; skipping SIP dial",
+            extra={"judge_event": "loopback_webrtc"},
         )
-        return
+    else:
+        pre_dial = check_loopback_target(config, target_number)
+        if not pre_dial.allowed:
+            flow.record_sip_failure(403, "pre-dial guard denied loopback target")
+            logger.warning(
+                "loopback pre-dial blocked",
+                extra={"rule": pre_dial.rule_triggered or "unknown"},
+            )
+            return
     voice = LiveVoiceCall(ctx, config)
     await voice.start()
     loopback_classifier = StockAnswerClassifier(
         model=config.classifier_model,
         timeout=config.classifier_timeout_sec,
     )
-    try:
-        await ctx.api.sip.create_sip_participant(
-            api.CreateSIPParticipantRequest(
-                sip_trunk_id=config.sip_outbound_trunk_id,
-                sip_call_to=target_number,
-                room_name=ctx.room.name,
-                participant_identity="inquiry-sip-callee",
-                participant_name=config.store_name,
-                wait_until_answered=True,
-                max_call_duration=timedelta(seconds=config.max_call_seconds),
-                ringing_timeout=timedelta(seconds=30),
+    warmup_task: asyncio.Task[Any] | None = asyncio.create_task(
+        loopback_classifier.warmup(item=config.item, language=flow.lang),
+        name="loopback_classifier_warmup",
+    )
+
+    async def _cancel_warmup() -> None:
+        nonlocal warmup_task
+        if warmup_task is not None and not warmup_task.done():
+            warmup_task.cancel()
+            await asyncio.gather(warmup_task, return_exceptions=True)
+        warmup_task = None
+
+    if not webrtc_loopback:
+        try:
+            await ctx.api.sip.create_sip_participant(
+                api.CreateSIPParticipantRequest(
+                    sip_trunk_id=config.sip_outbound_trunk_id,
+                    sip_call_to=target_number,
+                    room_name=ctx.room.name,
+                    participant_identity="inquiry-sip-callee",
+                    participant_name=config.store_name,
+                    wait_until_answered=True,
+                    max_call_duration=timedelta(seconds=config.max_call_seconds),
+                    ringing_timeout=timedelta(seconds=30),
+                )
             )
-        )
-    except api.SipCallError as exc:
-        code = getattr(exc, "sip_status_code", None) or getattr(exc, "sip_status", None) or 480
-        update = flow.record_sip_failure(int(code), str(exc))
-        logger.warning("outbound SIP leg failed", extra={"sip_status": code})
-        await voice.close()
-        await loopback_classifier.aclose()
-        await voice.delete_room()
-        return
-    except Exception:
-        logger.exception("outbound SIP call failed")
-        flow.record_sip_failure(480, "outbound SIP call failed")
-        await voice.close()
-        await loopback_classifier.aclose()
-        await voice.delete_room()
-        return
+        except api.SipCallError as exc:
+            code = getattr(exc, "sip_status_code", None) or getattr(exc, "sip_status", None) or 480
+            update = flow.record_sip_failure(int(code), str(exc))
+            logger.warning("outbound SIP leg failed", extra={"sip_status": code})
+            await _cancel_warmup()
+            await voice.close()
+            await loopback_classifier.aclose()
+            await voice.delete_room()
+            return
+        except Exception:
+            logger.exception("outbound SIP call failed")
+            flow.record_sip_failure(480, "outbound SIP call failed")
+            await _cancel_warmup()
+            await voice.close()
+            await loopback_classifier.aclose()
+            await voice.delete_room()
+            return
 
     try:
         while flow.remaining_seconds() > 0:
@@ -284,6 +311,12 @@ async def _run_loopback_inquiry(
                 continue
             verdict = None
             if flow.stage == LoopbackStage.AWAIT_ANSWER:
+                if warmup_task is not None:
+                    try:
+                        await warmup_task
+                    except Exception:
+                        pass
+                    warmup_task = None
                 verdict = await loopback_classifier.classify(
                     [
                         TranscriptTurn(
@@ -307,10 +340,12 @@ async def _run_loopback_inquiry(
                 decision = flow.on_farewell_playback_completed()
                 await asyncio.sleep(decision.wait_sec)
                 break
+        await _cancel_warmup()
         await voice.close()
         await loopback_classifier.aclose()
         await voice.delete_room()
     except asyncio.CancelledError:
+        await _cancel_warmup()
         await voice.close()
         await loopback_classifier.aclose()
         raise
@@ -323,47 +358,6 @@ def _log_judge_event(judge_event: str, caller_hash: str, **fields: Any) -> None:
     }
     payload.update(fields)
     logger.info("judge call event", extra=payload)
-
-
-def _log_stage(
-    flow: JudgeLineFlow,
-    caller_hash: str,
-    from_stage: str,
-    *,
-    judge_event: str = "state_transition",
-    **fields: Any,
-) -> None:
-    _log_judge_event(
-        judge_event,
-        caller_hash,
-        from_stage=from_stage,
-        to_stage=flow.stage.value,
-        **fields,
-    )
-
-
-def _log_final(
-    flow: JudgeLineFlow,
-    caller_hash: str,
-    *,
-    end_reason: str,
-    final_status: str | None = None,
-    summary_text: str | None = None,
-) -> None:
-    if final_status is None:
-        final_status = flow.call_result.status.value if flow.call_result else "no_result"
-    if summary_text is None:
-        summary_text = flow.spoken_summary
-    _log_judge_event(
-        "final_result",
-        caller_hash,
-        final_status=final_status,
-        summary_text=summary_text,
-        summary_played=flow.stage
-        in (JudgeStage.AWAIT_FAREWELL_PLAYBACK, JudgeStage.ENDED),
-        end_reason=end_reason,
-        stage=flow.stage.value,
-    )
 
 
 def _set_audio_input_enabled(session: Any, enabled: bool) -> None:
@@ -656,6 +650,7 @@ async def _run_realtime_judge(
         model=config.classifier_model,
         timeout=config.classifier_timeout_sec,
     )
+    warmup_task: asyncio.Task[Any] | None = None
     finish_event = asyncio.Event()
     closed_event = asyncio.Event()
     transcript_event = asyncio.Event()
@@ -1138,9 +1133,11 @@ async def _run_realtime_judge(
                 classifier_reason=_redact_for_log(decision.classifier_reason),
                 classifier_error=decision.classifier_error,
                 classifier_latency_ms=round(decision.classifier_latency_ms, 1),
+                classifier_evidence_ok=decision.classifier_evidence_ok,
                 vetoed=decision.vetoed,
                 veto_reason=decision.veto_reason,
                 veto_detail=_redact_for_log(decision.veto_detail),
+                veto_injection=decision.veto_injection,
                 evidence_ok=decision.evidence_ok,
                 hold=decision.hold,
                 hold_resolved=decision.hold_resolved,
@@ -1318,7 +1315,25 @@ async def _run_realtime_judge(
             to_stage="opening",
         )
         opening = fixed_opening_text(config)
+        warmup_task = asyncio.create_task(
+            classifier.warmup(item=config.item, language="en-US"),
+            name="classifier_warmup",
+        )
         opening_ok = await _code_say(opening, purpose="opening")
+        try:
+            warm = await warmup_task
+            warmup_task = None
+            _log_judge_event(
+                "classifier_warmup",
+                caller_hash,
+                model=classifier.model,
+                error=warm.error,
+                latency_ms=round(warm.latency_ms, 1),
+            )
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            pass
         if not opening_ok:
             _log_judge_event("opening_speech_failed", caller_hash)
             if not gate.finished:
@@ -1381,6 +1396,9 @@ async def _run_realtime_judge(
         _log_final_once("error")
         raise
     finally:
+        if warmup_task is not None and not warmup_task.done():
+            warmup_task.cancel()
+            await asyncio.gather(warmup_task, return_exceptions=True)
         for task in list(background_tasks):
             if not task.done():
                 task.cancel()

@@ -35,7 +35,7 @@ def test_hold_turn_retractions_and_doubts_never_confirm(hold_answer):
         "confirmed",
         "Yes, we have it in stock.",
         None,
-        classifier=verdict("confirmed", "not_asked"),
+        classifier=verdict("confirmed", "not_asked", evidence_quote="Yes, we have it in stock."),
     )
     assert first.needs_hold_question is True
     gate.record_callee_turn(hold_answer, language="en-US")
@@ -43,7 +43,7 @@ def test_hold_turn_retractions_and_doubts_never_confirm(hold_answer):
         "confirmed",
         "Yes, we have it in stock.",
         True,
-        classifier=verdict("confirmed", "agreed"),
+        classifier=verdict("confirmed", "agreed", evidence_quote="Yes, we have it in stock."),
     )
     assert decision.final_status == InquiryStatus.UNCERTAIN, (hold_answer, decision)
     assert decision.hold is None

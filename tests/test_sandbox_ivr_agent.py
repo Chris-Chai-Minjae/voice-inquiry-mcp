@@ -43,7 +43,7 @@ def test_sandbox_ivr_full_flow_matches_extractor(lang: str, outcome: str):
         [TranscriptTurn(speaker="callee", text=t5.text, lang=lang)],
         caller_lang="en-US",
         sip_status=200,
-        classifier=verdict(classifier_stock, "not_asked"),
+        classifier=verdict(classifier_stock, "not_asked", evidence_quote=t5.text),
     )
     assert extracted.status == InquiryStatus(outcome)
 

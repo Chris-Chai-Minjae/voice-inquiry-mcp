@@ -129,7 +129,7 @@ def test_runtime_wires_all_guards_offline():
     assert rt.request_hangup(playback_completed=True).allowed is True
 
     result = rt.finalize_result(
-        sip_status=200, duration_sec=12.5, classifier=verdict("confirmed", "not_asked")
+        sip_status=200, duration_sec=12.5, classifier=verdict("confirmed", "not_asked", evidence_quote="Yes, we have it in stock and ready for pickup.")
     )
     assert result.status == InquiryStatus.CONFIRMED
     assert result.etiquette_verified is True

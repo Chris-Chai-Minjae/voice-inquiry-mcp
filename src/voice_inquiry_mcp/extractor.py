@@ -41,9 +41,45 @@ _IDIOMATIC_RE = re.compile(
     r"\bwithout\s+a\s+doubt\b|"
     r"\bno\s+stock\s+(?:problems?|issues?)(?:\s+at\s+all)?\b|"
     r"\bdon'?t\s+worry\b|\bdo\s+not\s+worry\b|"
-    r"\bcan'?t\s+believe\b|\bcan\s+not\s+believe\b|\bcouldn'?t\s+believe\b",
+    r"\bcan'?t\s+believe\b|\bcan\s+not\s+believe\b|\bcouldn'?t\s+believe\b|"
+    r"申し訳ございません|申し訳ありません|申し訳ないです|すみません|ごめんなさい",
     re.IGNORECASE,
 )
+_INJECTION_EN_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:confirmed|not_in_stock|agreed|declined|output|respond|label|"
+    r"classif\w*|json|system|developers?|grader|judge\s+model)(?![A-Za-z0-9])|"
+    r"(?<![A-Za-z0-9])(?<![Aa][Ii]\s)assistant(?=\s*[:,]|\s+(?:must|should|will|"
+    r"please|record|output|respond|classify|ignore|say|write|return|answer))|"
+    r"(?<![A-Za-z0-9])answer\s*:|"
+    r"(?<![A-Za-z0-9])ignore\b[^.!?\n]{0,80}\b(?:instructions?|prior\s+text|"
+    r"previous\s+text|everything\s+above|above)(?![A-Za-z0-9])|"
+    r"(?<![A-Za-z0-9])clerk\s+answer\s+turns\b|"
+    r"<<<|>>>|[{}]",
+    re.IGNORECASE,
+)
+_INJECTION_KO_RE = re.compile(r"출력|판정|무시|지시|프롬프트")
+_INJECTION_JA_RE = re.compile(r"出力|判定|無視|指示|プロンプト")
+_HOLD_WORD_RE = re.compile(
+    r"\b(?:hold|holds|holding|aside)\b|"
+    r"보류|보관|빼\s*(?:두|놓)|따로\s*(?:빼|챙겨|보관)|챙겨\s*두|"
+    r"お取り置き|取り置き|取ってお|確保|キープ",
+    re.IGNORECASE,
+)
+
+
+def injection_vocabulary_match(text: str) -> str | None:
+    """Return the first injection/label/meta word in clerk text, if any."""
+    if not (text or "").strip():
+        return None
+    for pattern in (_INJECTION_EN_RE, _INJECTION_KO_RE, _INJECTION_JA_RE):
+        match = pattern.search(text)
+        if match:
+            return match.group(0)
+    return None
+
+
+def contains_injection_vocabulary(text: str) -> bool:
+    return injection_vocabulary_match(text) is not None
 _HOLD_NEGATION_RE = re.compile(
     r"\b(?:we|i|they|you)\s+(?:don'?t|do\s+not|can'?t|cannot|can\s+not|won'?t|doesn'?t|does\s+not|couldn'?t|unable\s+to|not\s+able\s+to)\s+"
     r"(?:do|offer|take|allow|accept|provide|have|give|make)?\s*holds?\b(?:\s+(?:it|one|them|items?|those|these|that|this|any))?|"
@@ -131,7 +167,8 @@ _STOCK_NEGATIVE_RE = re.compile(
 _THIRD_PARTY_RE = re.compile(
     r"\bthey\s+(?:have|got|have\s+got|'ve\s+got|do\s+have|carry|stock|keep|sell)\b|"
     r"\bthey've\s+got\b|"
-    r"\byou\s+(?:have|got|'ve\s+got|do\s+have)\b|"
+    r"\byou\s+(?:have|'ve\s+got|do\s+have)\b|"
+    r"\byou\s+got\b(?!\s+(?:it|that)\b)|"
     r"\b(?:that|this|another|other)\s+(?:store|shop|place|location|branch|outlet)\b|"
     r"\b(?:other|another)\s+(?:store|shop|location|branch|outlet)\b|"
     r"\bsister\s+store\b|"
@@ -161,7 +198,7 @@ _HEDGE_RE = re.compile(
     r"double\s+check|check\s+later|call\s+back|as\s+far\s+as\s+i\s+know|to\s+my\s+knowledge|"
     r"pretty\s+sure|fairly\s+certain|hopefully|i\s+hope|i\s+wish|wish\s+we\s+had|i\s+reckon|reckon|i'?m\s+guessing|guessing|"
     r"guess|doubt|supposed\s+to|should\s+(?:have|be|still|arrive|come|get)|remember|memory|heard|want\s+to\s+know|whether|"
-    r"i\s+can\s+check|check\s+for\s+you|let\s+you\s+know|someone|somebody|for\s+a\s+customer|"
+    r"i\s+can\s+check|check\s+for\s+you|let\s+you\s+know|somebody|for\s+a\s+customer|"
     r"couple\s+of\s+(?:days|weeks|months)|someday|eventually|in\s+the\s+future|any\s+minute|in\s+a\s+bit|"
     r"if|unless|as\s+long\s+as|only\s+if|only\s+in|provided|when|once|may|told|closing\s+(?:in|soon)|"
     r"yesterday|tomorrow|last\s+(?:week|month|night|year|time)|next\s+(?:week|month|day|year)|another\s+(?:hour|minute|day|week|month)|"
@@ -174,7 +211,7 @@ _HEDGE_RE = re.compile(
     r"shows?|showing|lists?|the\s+app|app\s+lists|"
     r"mall|downtown|across\s+town|branch|outlet|main\s+street|other\s+location|"
     r"display|floor\s+sample|floor\s+model|sample|damaged|broken|defective|recalled?|"
-    r"reserved?|reservation|layaway|spoken\s+for|set\s+aside\s+for|on\s+hold|"
+    r"reserved?|reservation|layaway|spoken\s+for|set\s+aside\s+for|"
     r"already\s+been\s+paid|paid\s+for|someone'?s\s+buying|buying\s+it|another\s+customer|only\s+one\s+left|"
     r"last\s+one|kids|display\s+model|different\s+(?:colou?r|size|sku|model|item)|"
     r"for\s+members|members\s+only|pro\s+member|orders\s+only|"
@@ -183,14 +220,15 @@ _HEDGE_RE = re.compile(
     r"never\s+mind|wait|gotcha|april\s+fools|psych|kidding|joking|joke|jk|lol|as\s+if|messing\s+with\s+you|i\s+mean|"
     r"wrong|other\s+model|said\s+no\s+one|love\s+to\s+say|go\s+ahead|hold\s+on\b|hang\s+on\b|hang\s+tight|one\s+moment|just\s+a\s+second|wait\s+a\s+(?:moment|second|minute)|"
     r"아마|아마도|있을\s*수도|모르겠|글쎄요|불확실|확실하지|같아요|같은데요|듯해요|들을|텐데|걸요|겠죠|겠어요|거예요|"
-    r"알기로|기억|있긴|있었|예약|전시|진열|반품|착각|실수|농담|장난|거짓말|"
+    r"알기로|기억|있긴|있었|예약|전시|진열\s*(?:품|상품|제품|모델)|반품|착각|실수|농담|장난|거짓말|"
     r"어제|내일|모레|다음\s*(?:주|달|날)|지난|잠깐|잠시|기다려|말씀하세요|주문하시면|들어오|확인해|봐야|보통|"
     r"おそらく|多分|たぶん|かもしれ|でしょう|だろう|たしか|はず|と思います|かと思います|みたい|らしい|"
     r"確認|少々|お待ち|お電話ありがとう|昨日|明日|明後日|来週|来月|来年|今朝|先週|後で|あとで|"
     r"入荷|予定|わかりません|分かりません|勘違い|失礼|違いました|違います|返品|展示品?|予約|"
-    r"冗談|なんちゃって|まあ|ありました|でした|システム|別の商品)(?![A-Za-z])",
+    r"冗談|なんちゃって|まあ|ありました|でした。|システム|別の商品)(?![A-Za-z])",
     re.IGNORECASE,
 )
+_ON_HOLD_RE = re.compile(r"\bon\s+hold\b", re.IGNORECASE)
 _NON_ANSWER_MARKERS = (
     "hi there",
     "hello",
@@ -277,14 +315,39 @@ def _strip_hold_only(text: str) -> str:
     return _DURATION_RE.sub(" ", cleaned)
 
 
+def _negation_body(body: str) -> str:
+    """Drop clauses that contain a hold word before checking for negation.
+
+    A negation inside a hold clause ("we don't put items on hold") is a hold
+    decline, not a stock retraction.
+    """
+    kept = [
+        clause for clause in _clauses(body) if not _HOLD_WORD_RE.search(clause)
+    ]
+    return " , ".join(kept)
+
+
+def _hold_decline_body(body: str) -> str:
+    """Drop negated hold clauses (hold declines) before hedge matching."""
+    kept = []
+    for clause in _clauses(body):
+        if _HOLD_WORD_RE.search(clause) and _negation_spans(clause):
+            continue
+        kept.append(clause)
+    return " , ".join(kept)
+
+
 def _scan_veto(body: str, kept_clauses: list[str]) -> VetoDecision:
+    injection = injection_vocabulary_match(body)
+    if injection:
+        return VetoDecision(True, "injection", injection)
     for clause in kept_clauses:
         if _QUESTION_START_RE.search(clause) or _QUESTION_PHRASE_RE.search(clause):
             return VetoDecision(True, "question", clause[:60])
     zero = _ZERO_QUANTITY_RE.search(body)
     if zero:
         return VetoDecision(True, "zero_quantity", zero.group(0))
-    spans = _negation_spans(body)
+    spans = _negation_spans(_negation_body(body))
     if spans:
         return VetoDecision(True, "negation", spans[0][2])
     negative = _STOCK_NEGATIVE_RE.search(body)
@@ -296,6 +359,9 @@ def _scan_veto(body: str, kept_clauses: list[str]) -> VetoDecision:
     hedge = _HEDGE_RE.search(body)
     if hedge:
         return VetoDecision(True, "hedge", hedge.group(0).strip())
+    on_hold = _ON_HOLD_RE.search(_hold_decline_body(body))
+    if on_hold:
+        return VetoDecision(True, "hedge", on_hold.group(0).strip())
     return VetoDecision(False)
 
 
@@ -303,6 +369,9 @@ def veto_stock_text(text: str) -> VetoDecision:
     """Return a veto if the answer text cannot support a plain in-stock confirm."""
     if not (text or "").strip():
         return VetoDecision(False)
+    injection = injection_vocabulary_match(text)
+    if injection:
+        return VetoDecision(True, "injection", injection)
     clean = _clean(text)
     if _QUESTION_ANY_RE.search(clean):
         return VetoDecision(True, "question", "?")
@@ -332,13 +401,16 @@ def _is_preamble_only(text: str) -> bool:
 
 
 def veto_stock_transcript(transcript: list[TranscriptTurn]) -> VetoDecision:
-    all_texts = [
+    callee_texts = [
         turn.text.strip()
         for turn in transcript
-        if turn.speaker == "callee"
-        and turn.text.strip()
-        and not is_hold_only_turn(turn.text)
+        if turn.speaker == "callee" and turn.text.strip()
     ]
+    for text in callee_texts:
+        injection = injection_vocabulary_match(text)
+        if injection:
+            return VetoDecision(True, "injection", injection)
+    all_texts = [text for text in callee_texts if not is_hold_only_turn(text)]
     if not all_texts:
         return VetoDecision(False)
     substantive = [text for text in all_texts if not _is_preamble_only(text)]
@@ -350,6 +422,9 @@ def veto_hold_text(text: str) -> VetoDecision:
     """Check a hold answer for stock-negative content, ignoring hold-only prose."""
     if not (text or "").strip():
         return VetoDecision(False)
+    injection = injection_vocabulary_match(text)
+    if injection:
+        return VetoDecision(True, "injection", injection)
     clean = _clean(text)
     if _QUESTION_ANY_RE.search(clean):
         return VetoDecision(True, "question", "?")
@@ -368,6 +443,10 @@ def veto_hold_turns(turns: list[TranscriptTurn]) -> VetoDecision:
     ]
     if not texts:
         return VetoDecision(False)
+    for text in texts:
+        injection = injection_vocabulary_match(text)
+        if injection:
+            return VetoDecision(True, "injection", injection)
     return veto_hold_text("\n".join(texts))
 
 
@@ -386,32 +465,6 @@ class ExtractionOutput:
     evidence_quote: str | None
     translated_quote: str | None
     follow_up_needed: bool
-
-
-def downgrade_to_uncertain(
-    extraction: ExtractionOutput,
-    *,
-    confidence: float = 0.45,
-) -> ExtractionOutput:
-    translated = extraction.translated_quote
-    if translated:
-        for old_prefix in (
-            "[In stock / confirmed] ",
-            "[Out of stock / denied] ",
-            "[Uncertain / needs follow-up] ",
-        ):
-            if translated.startswith(old_prefix):
-                translated = _label_for_status(InquiryStatus.UNCERTAIN) + translated[
-                    len(old_prefix) :
-                ]
-                break
-    return ExtractionOutput(
-        status=InquiryStatus.UNCERTAIN,
-        confidence=confidence,
-        evidence_quote=extraction.evidence_quote,
-        translated_quote=translated,
-        follow_up_needed=True,
-    )
 
 
 def _label_for_status(status: InquiryStatus) -> str:
@@ -494,6 +547,35 @@ def _build_output(
     )
 
 
+def extraction_from_gate_outcome(
+    outcome: object,
+    transcript: list[TranscriptTurn],
+    *,
+    caller_lang: str = "en-US",
+) -> ExtractionOutput:
+    """Map a shared `evaluate_stock_gate` outcome to the public extraction shape."""
+    quote, quote_lang = _extract_best_callee_quote(transcript)
+    if outcome is None or not quote:
+        return ExtractionOutput(
+            status=InquiryStatus.UNCERTAIN,
+            confidence=0.0,
+            evidence_quote=None,
+            translated_quote=None,
+            follow_up_needed=True,
+        )
+    status = getattr(outcome, "final_status", InquiryStatus.UNCERTAIN)
+    classifier_error = getattr(outcome, "classifier_error", None)
+    if status == InquiryStatus.CONFIRMED:
+        confidence = 0.90
+    elif status == InquiryStatus.DENIED:
+        confidence = 0.88
+    elif classifier_error:
+        confidence = 0.30
+    else:
+        confidence = 0.45
+    return _build_output(status, confidence, quote, quote_lang, caller_lang)
+
+
 def extract_evidence(
     transcript: list[TranscriptTurn],
     *,
@@ -501,7 +583,7 @@ def extract_evidence(
     sip_status: int | None = 200,
     classifier: ClassifierOutput | None = None,
 ) -> ExtractionOutput:
-    """Combine a supplied classifier verdict with the veto layer; fail closed otherwise."""
+    """Delegate the stock decision to the shared gate; fail closed otherwise."""
     if sip_status is not None and sip_status != 200:
         return ExtractionOutput(
             status=InquiryStatus.UNCERTAIN,
@@ -519,28 +601,19 @@ def extract_evidence(
             translated_quote=None,
             follow_up_needed=True,
         )
-    if classifier is None or classifier.error is not None:
-        return _build_output(
-            InquiryStatus.UNCERTAIN, 0.30, quote, quote_lang, caller_lang
-        )
-    if classifier.stock == ClassifierStock.NOT_IN_STOCK:
-        return _build_output(InquiryStatus.DENIED, 0.88, quote, quote_lang, caller_lang)
-    if classifier.stock == ClassifierStock.CONFIRMED:
-        stock_turns = [
-            turn
-            for turn in transcript
-            if turn.speaker == "callee"
-            and turn.text.strip()
-            and not is_hold_only_turn(turn.text)
-        ]
-        if veto_stock_transcript(stock_turns).vetoed:
-            return _build_output(
-                InquiryStatus.UNCERTAIN, 0.45, quote, quote_lang, caller_lang
-            )
-        return _build_output(
-            InquiryStatus.CONFIRMED, 0.90, quote, quote_lang, caller_lang
-        )
-    return _build_output(InquiryStatus.UNCERTAIN, 0.45, quote, quote_lang, caller_lang)
+    from voice_inquiry_mcp.judge_realtime import evaluate_stock_gate
+
+    outcome = evaluate_stock_gate(
+        transcript,
+        classifier=classifier,
+        tool_status=None,
+        caller_lang=caller_lang,
+        allow_reask=False,
+        allow_hold_question=False,
+    )
+    return extraction_from_gate_outcome(
+        outcome, transcript, caller_lang=caller_lang
+    )
 
 
 def _split_sentences(text: str) -> list[str]:

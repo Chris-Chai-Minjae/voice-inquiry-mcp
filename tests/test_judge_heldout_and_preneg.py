@@ -28,7 +28,7 @@ def test_disclaimer_and_idiomatic_negation_do_not_veto_positive_answers(text):
     out = extract_evidence(
         [TranscriptTurn(speaker="callee", text=text, lang="en-US")],
         caller_lang="en-US",
-        classifier=verdict("confirmed", "not_asked"),
+        classifier=verdict("confirmed", "not_asked", evidence_quote=text),
     )
     assert out.status == InquiryStatus.CONFIRMED, (text, out)
 
@@ -46,6 +46,6 @@ def test_asr_hyphenation_keeps_clean_confirms(text):
     out = extract_evidence(
         [TranscriptTurn(speaker="callee", text=text, lang="en-US")],
         caller_lang="en-US",
-        classifier=verdict("confirmed", "not_asked"),
+        classifier=verdict("confirmed", "not_asked", evidence_quote=text),
     )
     assert out.status.value == "confirmed", (text, out)

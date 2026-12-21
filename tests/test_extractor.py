@@ -148,7 +148,11 @@ def test_extract_evidence_requires_classifier_and_applies_veto():
     assert blocked.follow_up_needed is True
 
     confirmed = extract_evidence(
-        [turn], caller_lang="en-US", classifier=verdict("confirmed", "not_asked")
+        [turn],
+        caller_lang="en-US",
+        classifier=verdict(
+            "confirmed", "not_asked", evidence_quote="Yes, we have it in stock."
+        ),
     )
     assert confirmed.status == InquiryStatus.CONFIRMED
     assert confirmed.confidence >= 0.85
@@ -169,7 +173,7 @@ def test_extract_evidence_maps_classifier_denial_and_translates():
     out = extract_evidence(
         [turn],
         caller_lang="en-US",
-        classifier=verdict("not_in_stock", "not_asked"),
+        classifier=verdict("not_in_stock", "not_asked", evidence_quote="죄송합니다, 품절입니다."),
     )
     assert out.status == InquiryStatus.DENIED
     assert out.follow_up_needed is False
@@ -186,7 +190,7 @@ def test_extract_evidence_ignores_a_hold_answer_when_checking_stock_veto():
     out = extract_evidence(
         transcript,
         caller_lang="en-US",
-        classifier=verdict("confirmed", "agreed"),
+        classifier=verdict("confirmed", "agreed", evidence_quote="Yes, we have it in stock."),
     )
     assert out.status == InquiryStatus.CONFIRMED
 
