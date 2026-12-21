@@ -18,8 +18,9 @@ from voice_inquiry_mcp.adapters.sandbox_ivr_agent import (
     get_sandbox_script,
 )
 from voice_inquiry_mcp.adapters.livekit_agent import dtmf_code_for_digit
+from voice_inquiry_mcp.classifier import StockAnswerClassifier
 from voice_inquiry_mcp.etiquette import EtiquetteGate
-from voice_inquiry_mcp.extractor import extract_evidence, transcript_language
+from voice_inquiry_mcp.extractor import transcript_language
 from voice_inquiry_mcp.judge_line import (
     JUDGE_LEDGER_SALT_DEFAULT,
     JudgeLineConfig,
@@ -27,6 +28,7 @@ from voice_inquiry_mcp.judge_line import (
     JudgeLineGuard,
     JudgeStage,
     LoopbackInquiryFlow,
+    LoopbackStage,
     build_judge_script,
     caller_from_sip_attributes,
     route_inbound_call,
@@ -37,8 +39,10 @@ from voice_inquiry_mcp.judge_realtime import (
     fixed_opening_text,
     realtime_instructions,
 )
-from voice_inquiry_mcp.models import SafetyCheckResult
+from voice_inquiry_mcp.models import SafetyCheckResult, TranscriptTurn
+from voice_inquiry_mcp.redaction import redact_numbers
 from voice_inquiry_mcp.safety import PreDialGuard
+from voice_inquiry_mcp.speech_text import normalize_tts_text
 
 logger = logging.getLogger("voice-inquiry-mcp.judge-voice")
 
@@ -235,6 +239,10 @@ async def _run_loopback_inquiry(
         return
     voice = LiveVoiceCall(ctx, config)
     await voice.start()
+    loopback_classifier = StockAnswerClassifier(
+        model=config.classifier_model,
+        timeout=config.classifier_timeout_sec,
+    )
     try:
         await ctx.api.sip.create_sip_participant(
             api.CreateSIPParticipantRequest(
@@ -253,12 +261,14 @@ async def _run_loopback_inquiry(
         update = flow.record_sip_failure(int(code), str(exc))
         logger.warning("outbound SIP leg failed", extra={"sip_status": code})
         await voice.close()
+        await loopback_classifier.aclose()
         await voice.delete_room()
         return
     except Exception:
         logger.exception("outbound SIP call failed")
         flow.record_sip_failure(480, "outbound SIP call failed")
         await voice.close()
+        await loopback_classifier.aclose()
         await voice.delete_room()
         return
 
@@ -272,7 +282,18 @@ async def _run_loopback_inquiry(
             kind, text = event
             if kind != "transcript":
                 continue
-            update = flow.observe_callee_text(text)
+            verdict = None
+            if flow.stage == LoopbackStage.AWAIT_ANSWER:
+                verdict = await loopback_classifier.classify(
+                    [
+                        TranscriptTurn(
+                            speaker="callee", text=text.strip(), lang=flow.lang
+                        )
+                    ],
+                    item=config.item,
+                    language=flow.lang,
+                )
+            update = flow.observe_callee_text(text, classifier_output=verdict)
             if update.dtmf_digit:
                 await voice.publish_dtmf(update.dtmf_digit)
             if update.suppress_speech or update.prompt is None:
@@ -287,9 +308,11 @@ async def _run_loopback_inquiry(
                 await asyncio.sleep(decision.wait_sec)
                 break
         await voice.close()
+        await loopback_classifier.aclose()
         await voice.delete_room()
     except asyncio.CancelledError:
         await voice.close()
+        await loopback_classifier.aclose()
         raise
 
 
@@ -316,20 +339,6 @@ def _log_stage(
         from_stage=from_stage,
         to_stage=flow.stage.value,
         **fields,
-    )
-
-
-def _log_extraction(flow: JudgeLineFlow, caller_hash: str, update: Any) -> None:
-    extraction = getattr(update, "extraction", None)
-    if extraction is None:
-        return
-    _log_judge_event(
-        "extraction",
-        caller_hash,
-        turn=sum(1 for turn in flow.transcript if turn.speaker == "callee"),
-        status=extraction.status.value,
-        confidence=extraction.confidence,
-        stage=flow.stage.value,
     )
 
 
@@ -364,21 +373,8 @@ def _set_audio_input_enabled(session: Any, enabled: bool) -> None:
         set_fn(enabled)
 
 
-_FULLWIDTH_DIGITS = str.maketrans("０１２３４５６７８９", "0123456789")
-_PHONE_CANDIDATE_RE = re.compile(
-    r"[+＋]?[(（]?[0-9０-９][0-9０-９\s().\-－−．（）]{5,}[0-9０-９]"
-)
-
-
 def _redact_for_log(value: Any) -> str:
-    def _mask(match: re.Match[str]) -> str:
-        candidate = match.group(0)
-        digits = re.sub(
-            r"\D", "", candidate.translate(_FULLWIDTH_DIGITS)
-        )
-        return "<number>" if len(digits) >= 7 else candidate
-
-    return _PHONE_CANDIDATE_RE.sub(_mask, str(value or ""))[:1200]
+    return redact_numbers(value, max_chars=1200)
 
 
 def _ledger_salt_is_valid(salt: str | None) -> bool:
@@ -447,7 +443,7 @@ def prewarm_judge_worker(proc: Any) -> None:
 
 
 def _normalize_speech_text(text: Any) -> str:
-    return " ".join(str(text or "").split())
+    return " ".join(normalize_tts_text(str(text or "")).split())
 
 
 class CodeSpeechWhitelist:
@@ -521,6 +517,14 @@ async def _hangup_room(ctx: Any) -> None:
         await asyncio.wait_for(delete_room(), timeout=5.0)
     except Exception:
         logger.warning("failed to hang up room", exc_info=True)
+
+
+def is_unrecoverable_tts_error(error: Any) -> bool:
+    """A recoverable TTS error is retried by LiveKit and does not fail the line."""
+
+    if str(getattr(error, "type", "") or "") != "tts_error":
+        return False
+    return not bool(getattr(error, "recoverable", False))
 
 
 def speech_handle_failed(
@@ -648,6 +652,10 @@ async def _run_realtime_judge(
     tts = elevenlabs.TTS(api_key=elevenlabs_key, voice_id=config.tts_voice_id)
 
     gate = RealtimeJudgeGate(config, caller_lang="en-US")
+    classifier = StockAnswerClassifier(
+        model=config.classifier_model,
+        timeout=config.classifier_timeout_sec,
+    )
     finish_event = asyncio.Event()
     closed_event = asyncio.Event()
     transcript_event = asyncio.Event()
@@ -695,12 +703,14 @@ async def _run_realtime_judge(
         error = getattr(ev, "error", None)
         if str(getattr(error, "type", "") or "") != "tts_error":
             return
-        tts_error_count["count"] += 1
+        recoverable = bool(getattr(error, "recoverable", False))
+        if is_unrecoverable_tts_error(error):
+            tts_error_count["count"] += 1
         _log_judge_event(
             "tts_error",
             caller_hash,
             error_label=str(getattr(error, "label", "") or ""),
-            recoverable=bool(getattr(error, "recoverable", False)),
+            recoverable=recoverable,
         )
 
     def _normalize_phrase(text: str) -> str:
@@ -799,20 +809,14 @@ async def _run_realtime_judge(
         last_recorded_text["text"] = clean
         last_recorded_text["at"] = now
         gate.record_callee_turn(clean, language=language or gate.caller_lang)
-        out = extract_evidence(
-            [gate.transcript[-1]],
-            caller_lang=gate.caller_lang,
-            allow_bare_affirmative=True,
-        )
         _log_judge_event(
-            "extraction",
+            "callee_turn",
             caller_hash,
-            status=out.status.value,
-            confidence=out.confidence,
             stage="realtime_listening",
             turn=len(gate.transcript),
             language=gate.transcript[-1].lang,
-            evidence_quote=_redact_for_log(out.evidence_quote),
+            text_chars=len(clean),
+            text=_redact_for_log(clean),
         )
         transcript_event.set()
         _touch_activity()
@@ -1067,11 +1071,45 @@ async def _run_realtime_judge(
                 transcript_event=transcript_event,
                 has_transcript=lambda: bool(gate.transcript),
             )
+            call_language = transcript_language(
+                gate.transcript, default=gate.caller_lang
+            )
+            verdict = await classifier.classify(
+                gate.transcript,
+                item=config.item,
+                language=call_language,
+            )
+            if verdict.error:
+                _log_judge_event(
+                    "classifier_error",
+                    caller_hash,
+                    model=classifier.model,
+                    error=verdict.error,
+                    latency_ms=round(verdict.latency_ms, 1),
+                    stock=verdict.stock.value,
+                    hold=verdict.hold.value,
+                    turns=len(gate.transcript),
+                    language=call_language,
+                )
+            else:
+                _log_judge_event(
+                    "classifier_result",
+                    caller_hash,
+                    model=classifier.model,
+                    latency_ms=round(verdict.latency_ms, 1),
+                    stock=verdict.stock.value,
+                    hold=verdict.hold.value,
+                    reason=_redact_for_log(verdict.reason),
+                    evidence_quote=_redact_for_log(verdict.evidence_quote),
+                    turns=len(gate.transcript),
+                    language=call_language,
+                )
             decision = gate.record_stock_result(
                 status,
                 evidence_quote,
                 hold,
                 stale_transcript=stale,
+                classifier=verdict,
             )
             _log_judge_event(
                 "tool_result",
@@ -1093,14 +1131,32 @@ async def _run_realtime_judge(
                 final_status=decision.final_status.value,
                 gate_reason=decision.gate_reason,
                 agreement=decision.agreement,
-                extractor_status=decision.extractor_status.value,
-                extractor_confidence=decision.extractor_confidence,
+                tool_status=decision.tool_status.value,
+                tool_status_valid=decision.tool_status_valid,
+                classifier_status=decision.classifier_status.value,
+                classifier_hold=decision.classifier_hold.value,
+                classifier_reason=_redact_for_log(decision.classifier_reason),
+                classifier_error=decision.classifier_error,
+                classifier_latency_ms=round(decision.classifier_latency_ms, 1),
+                vetoed=decision.vetoed,
+                veto_reason=decision.veto_reason,
+                veto_detail=_redact_for_log(decision.veto_detail),
+                evidence_ok=decision.evidence_ok,
                 hold=decision.hold,
                 hold_resolved=decision.hold_resolved,
+                hold_unparsed=decision.hold_unparsed,
                 needs_hold_question=decision.needs_hold_question,
                 reask=decision.reask,
                 summary_source="gated_result" if decision.summary_text else None,
             )
+            if decision.hold_unparsed:
+                _log_judge_event(
+                    "hold_unparsed",
+                    caller_hash,
+                    final_status=decision.final_status.value,
+                    hold=decision.hold,
+                    gate_reason=decision.gate_reason,
+                )
             if decision.needs_hold_question:
                 hold_script = build_judge_script(
                     decision.summary_lang,
@@ -1332,6 +1388,10 @@ async def _run_realtime_judge(
             await asyncio.gather(*list(background_tasks), return_exceptions=True)
         try:
             await asyncio.wait_for(session.aclose(), timeout=5.0)
+        except Exception:
+            pass
+        try:
+            await classifier.aclose()
         except Exception:
             pass
         await _hangup_room(ctx)

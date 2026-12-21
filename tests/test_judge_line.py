@@ -14,6 +14,7 @@ from voice_inquiry_mcp.judge_line import (
     route_inbound_call,
 )
 from voice_inquiry_mcp.models import EtiquetteState, InquiryStatus
+from judge_fakes import recorded_classifier
 
 
 def test_route_inbound_call_and_sip_caller_attribute():
@@ -133,7 +134,7 @@ def test_judge_flow_confirmed_summary_farewell_and_courtesy_gate():
         store_name="Demo Store",
         hold_hours=2,
     )
-    flow = JudgeLineFlow(caller_number="+15550199", config=cfg, authorized=True)
+    flow = JudgeLineFlow(classifier=recorded_classifier, caller_number="+15550199", config=cfg, authorized=True)
     menu = flow.start()
     assert menu.kind == "language_menu"
     ask_item = flow.choose_language("1")
@@ -177,7 +178,7 @@ def test_judge_flow_confirmed_summary_farewell_and_courtesy_gate():
 
 
 def test_judge_flow_denied_skips_hold_and_defaults_to_dry_run():
-    flow = JudgeLineFlow(caller_number="+15550199", authorized=True)
+    flow = JudgeLineFlow(classifier=recorded_classifier, caller_number="+15550199", authorized=True)
     flow.start()
     flow.choose_language("1")
     summary = flow.handle_callee_text("Sorry, that item is currently sold out.")
@@ -191,7 +192,7 @@ def test_judge_flow_denied_skips_hold_and_defaults_to_dry_run():
 
 
 def test_judge_flow_uncertain_after_honest_uncertainty():
-    flow = JudgeLineFlow(caller_number="+15550199", authorized=True)
+    flow = JudgeLineFlow(classifier=recorded_classifier, caller_number="+15550199", authorized=True)
     flow.start()
     flow.choose_language("1")
     summary = flow.handle_callee_text("I'm not sure, let me check later and call back.")
@@ -205,7 +206,7 @@ def test_judge_flow_uncertain_after_honest_uncertainty():
 
 
 def test_judge_flow_hold_suppresses_speech_and_resumes_question():
-    flow = JudgeLineFlow(caller_number="+15550199", authorized=True)
+    flow = JudgeLineFlow(classifier=recorded_classifier, caller_number="+15550199", authorized=True)
     flow.start()
     flow.choose_language("1")
     flow.handle_callee_text("Yes, we have it in stock and ready for pickup today.")
@@ -228,7 +229,7 @@ def test_judge_flow_hold_suppresses_speech_and_resumes_question():
 
 
 def test_judge_flow_greeting_reprompts_once_then_extracts():
-    flow = JudgeLineFlow(caller_number="+15550199", authorized=True)
+    flow = JudgeLineFlow(classifier=recorded_classifier, caller_number="+15550199", authorized=True)
     flow.start()
     flow.choose_language("1")
     greeting = flow.handle_callee_text("Hello, this is Demo Store speaking.")
@@ -256,6 +257,7 @@ def test_judge_flow_greeting_reprompts_once_then_extracts():
 )
 def test_judge_flow_selected_language_and_farewell(digit: str, lang: str, needle: str):
     flow = JudgeLineFlow(
+        classifier=recorded_classifier,
         caller_number="+15550199",
         config=JudgeLineConfig(live_mode=True),
         authorized=True,
@@ -285,6 +287,7 @@ def test_judge_flow_blocked_call_uses_courtesy_gate_without_counting_extra():
     )
     guard = JudgeLineGuard(cfg, clock=lambda: now)
     first = JudgeLineFlow(
+        classifier=recorded_classifier,
         caller_number="+15550101",
         config=cfg,
         guard=guard,
@@ -292,6 +295,7 @@ def test_judge_flow_blocked_call_uses_courtesy_gate_without_counting_extra():
     )
     assert first.start().kind == "language_menu"
     second = JudgeLineFlow(
+        classifier=recorded_classifier,
         caller_number="+15550101",
         config=cfg,
         guard=guard,
@@ -312,6 +316,7 @@ def test_judge_flow_blocked_call_uses_courtesy_gate_without_counting_extra():
 def test_judge_flow_remaining_time_and_expiry():
     now = [1_700_000_000.0]
     flow = JudgeLineFlow(
+        classifier=recorded_classifier,
         caller_number="+15550199",
         config=JudgeLineConfig(live_mode=True, max_call_seconds=300),
         authorized=True,
@@ -333,6 +338,7 @@ def test_loopback_flow_navigates_ivr_hold_answers_and_hangs_up_after_gate():
         hold_hours=2,
     )
     flow = LoopbackInquiryFlow(
+        classifier=recorded_classifier,
         config=cfg,
         target_number="+15550100",
         clock=lambda: 1000.0,
@@ -386,6 +392,7 @@ def test_loopback_flow_navigates_ivr_hold_answers_and_hangs_up_after_gate():
 
 def test_loopback_flow_does_not_claim_hold_without_hold_words():
     flow = LoopbackInquiryFlow(
+        classifier=recorded_classifier,
         config=JudgeLineConfig(live_mode=True, item="Trail Shoes"),
         target_number="+15550100",
     )
@@ -405,6 +412,7 @@ def test_loopback_flow_does_not_claim_hold_without_hold_words():
 
 def test_loopback_flow_records_sip_failure_without_redial():
     flow = LoopbackInquiryFlow(
+        classifier=recorded_classifier,
         config=JudgeLineConfig(live_mode=True),
         target_number="+15550100",
     )
@@ -505,6 +513,7 @@ def test_guard_normalizes_ten_digit_us_caller_keys_to_e164():
 )
 def test_judge_flow_hold_negative_markers_ko_and_ja(digit, hold_answer, needle):
     flow = JudgeLineFlow(
+        classifier=recorded_classifier,
         caller_number="+15550199",
         config=JudgeLineConfig(live_mode=True),
         authorized=True,
@@ -567,6 +576,7 @@ _REAL_CALL_TURN = (
 )
 def test_clear_yes_is_confirmed_and_flow_asks_hold(yes_answer: str):
     flow = JudgeLineFlow(
+        classifier=recorded_classifier,
         caller_number="+15550199",
         config=JudgeLineConfig(live_mode=True, item="Trail Shoes"),
         authorized=True,
@@ -603,6 +613,7 @@ def test_clear_no_and_hedge_skip_hold_step(
     expect_hold: bool,
 ):
     flow = JudgeLineFlow(
+        classifier=recorded_classifier,
         caller_number="+15550199",
         config=JudgeLineConfig(live_mode=True, item="Trail Shoes"),
         authorized=True,

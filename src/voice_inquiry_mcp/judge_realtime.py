@@ -10,19 +10,23 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
+from voice_inquiry_mcp.classifier import (
+    ClassifierHold,
+    ClassifierOutput,
+    ClassifierStock,
+)
 from voice_inquiry_mcp.extractor import (
-    ExtractionOutput,
+    VetoDecision,
     _negation_spans,
-    _normalize_lang_code,
-    classify_hold_answer,
-    extract_evidence,
-    hold_turn_invalidates_stock,
     is_non_answer_reply,
-    transcript_has_retraction,
+    normalize_lang_code,
     transcript_language,
+    veto_hold_turns,
+    veto_stock_transcript,
 )
 from voice_inquiry_mcp.judge_line import JudgeLineConfig, build_judge_script
 from voice_inquiry_mcp.models import InquiryStatus, TranscriptTurn
+from voice_inquiry_mcp.speech_text import normalize_tts_text
 
 REALTIME_MODEL = "openai/gpt-realtime-2.1"
 REALTIME_VOICE = "marin"
@@ -60,8 +64,8 @@ def fixed_opening_text(config: JudgeLineConfig | None = None) -> str:
     cfg = config or JudgeLineConfig()
     hold = "two hours" if cfg.hold_hours == 2 else f"{cfg.hold_hours} hours"
     return FIXED_OPENING_TEMPLATE.format(
-        store=cfg.store_name,
-        item=cfg.item,
+        store=normalize_tts_text(cfg.store_name),
+        item=normalize_tts_text(cfg.item),
         hold=hold,
     )
 
@@ -69,8 +73,8 @@ def fixed_opening_text(config: JudgeLineConfig | None = None) -> str:
 RECORD_STOCK_RESULT_TOOL: dict[str, Any] = {
     "name": "record_stock_result",
     "description": (
-        "Record the clerk's stock and hold outcome. The app cross-checks it with the "
-        "rule-based extractor and speaks the gated summary."
+        "Record the clerk's stock and hold outcome. The app combines it with an "
+        "independent classifier and rule veto and speaks the gated summary."
     ),
     "parameters": {
         "type": "object",
@@ -224,22 +228,12 @@ class RealtimeVoiceSettings:
         )
 
 
-def fixed_opening_text(config: JudgeLineConfig | None = None) -> str:
-    cfg = config or JudgeLineConfig()
-    hold = "two hours" if cfg.hold_hours == 2 else f"{cfg.hold_hours} hours"
-    return FIXED_OPENING_TEMPLATE.format(
-        store=cfg.store_name,
-        item=cfg.item,
-        hold=hold,
-    )
-
-
 def realtime_instructions(config: JudgeLineConfig | None = None) -> str:
     cfg = config or JudgeLineConfig()
     hold = "two hours" if cfg.hold_hours == 2 else f"{cfg.hold_hours} hours"
     return REALTIME_INSTRUCTIONS.format(
-        store=cfg.store_name,
-        item=cfg.item,
+        store=normalize_tts_text(cfg.store_name),
+        item=normalize_tts_text(cfg.item),
         hold=hold,
     )
 
@@ -281,13 +275,22 @@ class RealtimeGateDecision:
     final_status: InquiryStatus
     tool_status: InquiryStatus
     tool_status_valid: bool
-    extractor_status: InquiryStatus
-    extractor_confidence: float
+    classifier_status: ClassifierStock
+    classifier_hold: ClassifierHold
+    classifier_reason: str
+    classifier_evidence_quote: str
+    classifier_error: str | None
+    classifier_latency_ms: float
+    vetoed: bool
+    veto_reason: str | None
+    veto_detail: str | None
+    evidence_ok: bool | None
     agreement: bool
     gate_reason: str
     hold: bool | None
     hold_valid: bool
     hold_resolved: bool
+    hold_unparsed: bool
     needs_hold_question: bool
     summary_text: str | None
     summary_lang: str
@@ -310,11 +313,19 @@ class RealtimeGateDecision:
             "gate_reason": self.gate_reason,
             "tool_status": self.tool_status.value,
             "tool_status_valid": self.tool_status_valid,
-            "extractor_status": self.extractor_status.value,
-            "extractor_confidence": self.extractor_confidence,
+            "classifier_status": self.classifier_status.value,
+            "classifier_hold": self.classifier_hold.value,
+            "classifier_reason": self.classifier_reason,
+            "classifier_error": self.classifier_error,
+            "classifier_latency_ms": round(self.classifier_latency_ms, 1),
+            "vetoed": self.vetoed,
+            "veto_reason": self.veto_reason,
+            "veto_detail": self.veto_detail,
+            "evidence_ok": self.evidence_ok,
             "agreement": self.agreement,
             "hold": self.hold,
             "hold_resolved": self.hold_resolved,
+            "hold_unparsed": self.hold_unparsed,
             "needs_hold_question": self.needs_hold_question,
             "spoken_summary": self.summary_text,
             "summary_source": "gated_result" if self.summary_text else None,
@@ -325,6 +336,17 @@ class RealtimeGateDecision:
 
     def to_json(self) -> str:
         return json.dumps(self.tool_response(), ensure_ascii=False)
+
+
+_CLASSIFIER_STATUS_MAP = {
+    ClassifierStock.CONFIRMED: InquiryStatus.CONFIRMED,
+    ClassifierStock.NOT_IN_STOCK: InquiryStatus.DENIED,
+    ClassifierStock.UNCERTAIN: InquiryStatus.UNCERTAIN,
+}
+
+
+def classifier_inquiry_status(stock: ClassifierStock) -> InquiryStatus:
+    return _CLASSIFIER_STATUS_MAP[stock]
 
 
 def resolve_caller_language(
@@ -343,12 +365,12 @@ def resolve_caller_language(
     if has_japanese_kana:
         return "ja-JP"
     if raw:
-        return _normalize_lang_code(raw, default)
+        return normalize_lang_code(raw, default)
     return default
 
 
 class RealtimeJudgeGate:
-    """Cross-check the realtime model's tool result against the rule-based extractor."""
+    """Gate the realtime model's tool result with a classifier, veto, and evidence."""
 
     def __init__(
         self,
@@ -503,16 +525,13 @@ class RealtimeJudgeGate:
             return True, "ok"
         return False, "evidence_mismatch"
 
-    def _latest_non_answer(self) -> bool:
+    def _latest_non_answer(self, classifier_status: ClassifierStock) -> bool:
         if not self.transcript:
             return False
         last_turn = self.transcript[-1]
-        last_out = extract_evidence(
-            [last_turn],
-            caller_lang=self.caller_lang,
-            allow_bare_affirmative=True,
+        return is_non_answer_reply(
+            last_turn.text, classifier_inquiry_status(classifier_status)
         )
-        return is_non_answer_reply(last_turn.text, last_out)
 
     def record_stock_result(
         self,
@@ -521,11 +540,14 @@ class RealtimeJudgeGate:
         hold: Any = None,
         *,
         stale_transcript: bool = False,
+        classifier: ClassifierOutput | None = None,
     ) -> RealtimeGateDecision:
-        """Apply the honesty gate to one model tool call."""
+        """Apply the four-part gate (tool, classifier, veto, evidence) to one tool call."""
         tool_status, status_valid = normalize_tool_status(status)
         hold_value, hold_valid = normalize_tool_hold(hold)
         evidence_text = str(evidence_quote or "").strip()
+        if classifier is None:
+            classifier = ClassifierOutput.uncertain(error="missing_classifier")
 
         awaiting_hold = (
             self.awaiting_hold_answer and self.hold_question_turn_index is not None
@@ -539,52 +561,97 @@ class RealtimeJudgeGate:
             if not hold_turns:
                 stale_transcript = True
 
-        extractor: ExtractionOutput = extract_evidence(
-            stock_transcript,
-            caller_lang=self.caller_lang,
-        )
-        retraction = transcript_has_retraction(stock_transcript)
-
-        agreement = tool_status == extractor.status
-        gate_reason = "agreed"
-        final_status = tool_status if agreement else InquiryStatus.UNCERTAIN
-        if not agreement:
-            gate_reason = "disagreement"
-        if not status_valid:
-            final_status = InquiryStatus.UNCERTAIN
-            gate_reason = "invalid_tool_status"
-        if not hold_valid:
-            final_status = InquiryStatus.UNCERTAIN
-            gate_reason = "invalid_hold"
-        if stale_transcript:
-            final_status = InquiryStatus.UNCERTAIN
-            gate_reason = "stale_transcript"
-        if retraction:
-            final_status = InquiryStatus.UNCERTAIN
-            gate_reason = "retraction"
-
+        stock_veto = veto_stock_transcript(stock_transcript)
+        hold_veto = veto_hold_turns(hold_turns) if hold_turns else VetoDecision(False)
+        classifier_status = classifier.stock
+        cls_status = classifier_inquiry_status(classifier_status)
+        agreement = tool_status == cls_status
+        gate_reason = "agreed" if agreement else "disagreement"
+        final_status = InquiryStatus.UNCERTAIN
+        evidence_ok: bool | None = None
+        hold_unparsed = False
         hold_answer: bool | None = None
-        if awaiting_hold and hold_turns and not stale_transcript:
-            hold_text = " ".join(turn.text for turn in hold_turns)
-            if any(hold_turn_invalidates_stock(turn.text) for turn in hold_turns):
+
+        if not status_valid:
+            gate_reason = "invalid_tool_status"
+        elif not hold_valid:
+            gate_reason = "invalid_hold"
+        elif stale_transcript:
+            gate_reason = "stale_transcript"
+        elif classifier.error:
+            gate_reason = "classifier_error"
+        elif (
+            tool_status == InquiryStatus.DENIED
+            and cls_status == InquiryStatus.DENIED
+        ):
+            final_status = InquiryStatus.DENIED
+            gate_reason = "agreed"
+        elif (
+            tool_status == InquiryStatus.CONFIRMED
+            and cls_status == InquiryStatus.CONFIRMED
+        ):
+            if stock_veto.vetoed:
+                gate_reason = f"veto_{stock_veto.reason}"
+            else:
+                evidence_ok, evidence_reason = self._evidence_ok(evidence_text)
+                if evidence_ok:
+                    final_status = InquiryStatus.CONFIRMED
+                    gate_reason = "agreed"
+                else:
+                    gate_reason = evidence_reason
+        else:
+            gate_reason = "agreed" if agreement else "disagreement"
+
+        if (
+            awaiting_hold
+            and hold_turns
+            and not stale_transcript
+            and status_valid
+            and hold_valid
+            and not classifier.error
+            and final_status != InquiryStatus.DENIED
+        ):
+            if hold_veto.vetoed:
                 final_status = InquiryStatus.UNCERTAIN
                 gate_reason = "retraction"
                 hold_value = None
-            else:
-                hold_answer = classify_hold_answer(hold_text)
-                if final_status == InquiryStatus.CONFIRMED and hold_value is not None:
-                    if hold_answer is None:
-                        final_status = InquiryStatus.UNCERTAIN
-                        gate_reason = "hold_unclear"
-                    elif hold_answer != hold_value:
-                        final_status = InquiryStatus.UNCERTAIN
-                        gate_reason = "hold_disagreement"
+            elif (
+                final_status == InquiryStatus.CONFIRMED
+                and classifier.hold == ClassifierHold.CONDITIONAL
+            ):
+                final_status = InquiryStatus.UNCERTAIN
+                gate_reason = "hold_conditional"
+                hold_value = None
 
         if final_status == InquiryStatus.CONFIRMED:
-            evidence_ok, evidence_reason = self._evidence_ok(evidence_text)
-            if not evidence_ok:
-                final_status = InquiryStatus.UNCERTAIN
-                gate_reason = evidence_reason
+            if awaiting_hold and hold_turns:
+                if classifier.hold == ClassifierHold.AGREED:
+                    hold_answer = True
+                elif classifier.hold == ClassifierHold.DECLINED:
+                    hold_answer = False
+                if hold_answer is None:
+                    hold_value = None
+                    hold_unparsed = True
+                    gate_reason = "hold_unparsed"
+                elif hold_value is not None and hold_value != hold_answer:
+                    final_status = InquiryStatus.UNCERTAIN
+                    gate_reason = "hold_disagreement"
+                    hold_value = None
+                else:
+                    hold_value = hold_answer
+            else:
+                if classifier.hold == ClassifierHold.AGREED:
+                    hold_answer = True
+                elif classifier.hold == ClassifierHold.DECLINED:
+                    hold_answer = False
+                if hold_answer is None:
+                    hold_value = None
+                elif hold_value is not None and hold_value != hold_answer:
+                    final_status = InquiryStatus.UNCERTAIN
+                    gate_reason = "hold_disagreement"
+                    hold_value = None
+                else:
+                    hold_value = hold_answer
 
         summary_lang = transcript_language(self.transcript, default=self.caller_lang)
         script = build_judge_script(
@@ -594,14 +661,11 @@ class RealtimeJudgeGate:
             hold_hours=self.config.hold_hours,
         )
         needs_hold_question = False
-        hold_resolved = True
+        hold_resolved = False
         reask = False
         summary_text: str | None
         if final_status == InquiryStatus.CONFIRMED:
-            effective_hold = hold_value
-            if effective_hold is None and awaiting_hold:
-                effective_hold = hold_answer
-            if effective_hold is None:
+            if not awaiting_hold and hold_value is None:
                 needs_hold_question = True
                 hold_resolved = False
                 summary_text = None
@@ -610,9 +674,9 @@ class RealtimeJudgeGate:
                 if not self.awaiting_hold_answer:
                     self.awaiting_hold_answer = True
                     self.hold_question_turn_index = len(self.transcript)
-            else:
+            elif hold_value is not None:
                 hold_resolved = True
-                hold_value = effective_hold
+                hold_unparsed = False
                 self.awaiting_hold_answer = False
                 self.hold_question_turn_index = None
                 summary_text = (
@@ -620,10 +684,18 @@ class RealtimeJudgeGate:
                     if hold_value
                     else script.summary_confirmed_no_hold
                 )
+            else:
+                hold_resolved = False
+                hold_unparsed = True
+                gate_reason = "hold_unparsed"
+                self.awaiting_hold_answer = False
+                self.hold_question_turn_index = None
+                summary_text = script.summary_confirmed_hold_unknown
         elif final_status == InquiryStatus.DENIED:
             summary_text = script.summary_denied
             hold_resolved = True
             hold_value = None
+            hold_unparsed = False
             self.awaiting_hold_answer = False
             self.hold_question_turn_index = None
         else:
@@ -632,7 +704,7 @@ class RealtimeJudgeGate:
             hold_resolved = False
             hold_value = None
             if not awaiting_hold and self.reask_count < MAX_STOCK_REASKS:
-                if self._latest_non_answer():
+                if self._latest_non_answer(classifier_status):
                     self.reask_count += 1
                     reask = True
                     summary_text = None
@@ -641,22 +713,33 @@ class RealtimeJudgeGate:
             if not reask:
                 summary_text = script.summary_uncertain
 
+        veto_reason = stock_veto.reason if stock_veto.vetoed else None
+        veto_detail = stock_veto.detail if stock_veto.vetoed else None
         decision = RealtimeGateDecision(
             final_status=final_status,
             tool_status=tool_status,
             tool_status_valid=status_valid,
-            extractor_status=extractor.status,
-            extractor_confidence=extractor.confidence,
+            classifier_status=classifier_status,
+            classifier_hold=classifier.hold,
+            classifier_reason=classifier.reason,
+            classifier_evidence_quote=classifier.evidence_quote,
+            classifier_error=classifier.error,
+            classifier_latency_ms=classifier.latency_ms,
+            vetoed=stock_veto.vetoed,
+            veto_reason=veto_reason,
+            veto_detail=veto_detail,
+            evidence_ok=evidence_ok,
             agreement=agreement,
             gate_reason=gate_reason,
             hold=hold_value,
             hold_valid=hold_valid,
             hold_resolved=hold_resolved,
+            hold_unparsed=hold_unparsed,
             needs_hold_question=needs_hold_question,
             summary_text=summary_text,
             summary_lang=script.lang,
             follow_up_needed=final_status == InquiryStatus.UNCERTAIN,
-            evidence_quote=extractor.evidence_quote or evidence_text or None,
+            evidence_quote=classifier.evidence_quote or evidence_text or None,
             tool_evidence_quote=evidence_text or None,
             transcript_turns=len(self.transcript),
             reask=reask,
@@ -669,6 +752,12 @@ class RealtimeJudgeGate:
                 "hold": hold_value,
                 "hold_valid": hold_valid,
                 "evidence_quote_present": bool(evidence_text),
+                "classifier_status": classifier_status.value,
+                "classifier_hold": classifier.hold.value,
+                "classifier_error": classifier.error,
+                "veto_reason": veto_reason,
+                "evidence_ok": evidence_ok,
+                "gate_reason": gate_reason,
             }
         )
         if summary_text is not None:

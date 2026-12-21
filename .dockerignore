@@ -41,6 +41,7 @@ CONTRIBUTING.md
 LICENSE
 
 .claude/
+.commandcode/
 .codex/
 .cursor/
 .windsurf/

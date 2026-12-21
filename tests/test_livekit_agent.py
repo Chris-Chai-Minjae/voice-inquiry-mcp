@@ -10,6 +10,7 @@ from voice_inquiry_mcp.adapters.livekit_agent import (
     room_name_for_session,
 )
 from voice_inquiry_mcp.models import InquiryStatus, IvrMode
+from judge_fakes import verdict
 
 
 def test_room_name_and_agent_name_defaults(monkeypatch: pytest.MonkeyPatch):
@@ -127,7 +128,9 @@ def test_runtime_wires_all_guards_offline():
     assert rt.request_hangup().allowed is False
     assert rt.request_hangup(playback_completed=True).allowed is True
 
-    result = rt.finalize_result(sip_status=200, duration_sec=12.5)
+    result = rt.finalize_result(
+        sip_status=200, duration_sec=12.5, classifier=verdict("confirmed", "not_asked")
+    )
     assert result.status == InquiryStatus.CONFIRMED
     assert result.etiquette_verified is True
     assert result.dry_run is True

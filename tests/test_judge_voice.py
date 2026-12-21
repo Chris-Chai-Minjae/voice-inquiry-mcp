@@ -360,3 +360,81 @@ def test_summary_and_opening_failures_end_the_call_without_marking_summary_spoke
     assert "finish_event.set()" in summary_src.split("gate.mark_summary_spoken()")[0]
     assert '"code_speech_failed"' in src
     assert 'session.on("error", _on_session_error)' in src
+
+
+def test_is_unrecoverable_tts_error_only_counts_unrecoverable():
+    from voice_inquiry_mcp.judge_voice import is_unrecoverable_tts_error
+
+    class _Err:
+        def __init__(self, type_, recoverable):
+            self.type = type_
+            self.recoverable = recoverable
+
+    assert is_unrecoverable_tts_error(_Err("tts_error", True)) is False
+    assert is_unrecoverable_tts_error(_Err("tts_error", False)) is True
+    assert is_unrecoverable_tts_error(_Err("stt_error", False)) is False
+    src = inspect.getsource(judge_voice)
+    assert "if is_unrecoverable_tts_error(error):" in src
+
+
+def test_recoverable_tts_error_that_succeeds_on_retry_is_success():
+    handle = _FakeSpeechHandle()
+    # A recoverable error was retried and succeeded: the unrecoverable count did
+    # not change and the handle finished without an exception.
+    assert (
+        speech_handle_failed(
+            handle,
+            tts_errors_before=0,
+            tts_error_total=0,
+        )
+        is False
+    )
+
+
+def test_markdown_and_emoji_names_are_normalized_before_whitelist_match():
+    from voice_inquiry_mcp.judge_line import build_judge_script
+    from voice_inquiry_mcp.judge_realtime import fixed_opening_text
+    from voice_inquiry_mcp.speech_text import normalize_tts_text
+
+    cfg = JudgeLineConfig(
+        item="**Trail Shoes** 👟",
+        store_name="# Demo Store 🎉",
+        hold_hours=2,
+    )
+    opening = fixed_opening_text(cfg)
+    assert "**" not in opening
+    assert "🎉" not in opening
+    assert "👟" not in opening
+    assert "# " not in opening
+    assert "Trail Shoes" in opening
+    assert "Demo Store" in opening
+    script = build_judge_script(
+        "en-US",
+        item=cfg.item,
+        store_name=cfg.store_name,
+        hold_hours=2,
+    )
+    assert "**" not in script.summary_confirmed
+    assert "🎉" not in script.summary_confirmed
+
+    whitelist = CodeSpeechWhitelist()
+    raw_line = "**Demo Store** has Trail Shoes in stock. 🎉"
+    whitelist.register(raw_line)
+    livekit_filtered = normalize_tts_text(raw_line)
+    assert livekit_filtered == "Demo Store has Trail Shoes in stock. "
+    assert whitelist.allows(livekit_filtered) is True
+
+
+def test_judge_voice_logs_classifier_veto_and_hold_unparsed_components():
+    src = inspect.getsource(judge_voice)
+    assert "classifier.classify(" in src
+    assert '"classifier_result"' in src
+    assert '"classifier_error"' in src
+    assert '"gate_decision"' in src
+    assert "classifier_status=decision.classifier_status.value" in src
+    assert "classifier_hold=decision.classifier_hold.value" in src
+    assert "veto_reason=decision.veto_reason" in src
+    assert "evidence_ok=decision.evidence_ok" in src
+    assert "classifier_latency_ms" in src
+    assert '"hold_unparsed"' in src
+    assert "hold_unparsed=decision.hold_unparsed" in src

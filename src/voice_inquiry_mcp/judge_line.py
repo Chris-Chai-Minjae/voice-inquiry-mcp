@@ -15,15 +15,22 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Literal
 
+from voice_inquiry_mcp.classifier import (
+    DEFAULT_CLASSIFIER_MODEL,
+    DEFAULT_CLASSIFIER_TIMEOUT_SEC,
+    ClassifierHold,
+    ClassifierOutput,
+)
 from voice_inquiry_mcp.etiquette import EtiquetteGate, HangupDecision
 from voice_inquiry_mcp.extractor import (
     ExtractionOutput,
     downgrade_to_uncertain,
     extract_evidence,
-    hold_turn_invalidates_stock,
     is_non_answer_reply,
     render_sms_receipt,
+    veto_hold_text,
 )
+from voice_inquiry_mcp.speech_text import normalize_tts_text
 from voice_inquiry_mcp.hold_detector import HoldDetector, HoldTransition
 from voice_inquiry_mcp.ivr import IvrDecision, IvrNavigator
 from voice_inquiry_mcp.models import (
@@ -142,6 +149,8 @@ class JudgeLineConfig:
     tts_voice_id: str = "hpp4J3VqNfWAUOO0d1Us"
     stt_model: str = "scribe_v2"
     sip_outbound_trunk_id: str = ""
+    classifier_model: str = DEFAULT_CLASSIFIER_MODEL
+    classifier_timeout_sec: float = DEFAULT_CLASSIFIER_TIMEOUT_SEC
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -182,6 +191,16 @@ class JudgeLineConfig:
                 JUDGE_SILENCE_TIMEOUT_SEC,
                 5.0,
                 120.0,
+            ),
+        )
+        object.__setattr__(
+            self,
+            "classifier_timeout_sec",
+            _clamp_float(
+                self.classifier_timeout_sec,
+                DEFAULT_CLASSIFIER_TIMEOUT_SEC,
+                0.5,
+                10.0,
             ),
         )
 
@@ -231,6 +250,16 @@ class JudgeLineConfig:
             or "hpp4J3VqNfWAUOO0d1Us",
             stt_model=os.getenv("JUDGE_LINE_STT_MODEL", "scribe_v2").strip() or "scribe_v2",
             sip_outbound_trunk_id=os.getenv("LIVEKIT_SIP_OUTBOUND_TRUNK_ID", "").strip(),
+            classifier_model=os.getenv(
+                "JUDGE_LINE_CLASSIFIER_MODEL", DEFAULT_CLASSIFIER_MODEL
+            ).strip()
+            or DEFAULT_CLASSIFIER_MODEL,
+            classifier_timeout_sec=_clamp_float(
+                os.getenv("JUDGE_LINE_CLASSIFIER_TIMEOUT_SEC"),
+                DEFAULT_CLASSIFIER_TIMEOUT_SEC,
+                0.5,
+                10.0,
+            ),
         )
 
 
@@ -675,7 +704,11 @@ def build_judge_script(
         hold = f"{hold_hours}시간"
     else:
         hold = f"{hold_hours}時間"
-    values = {"store": store_name, "item": item, "hold": hold}
+    values = {
+        "store": normalize_tts_text(store_name),
+        "item": normalize_tts_text(item),
+        "hold": hold,
+    }
     return JudgeScript(
         lang=template.lang,
         language_menu=template.language_menu.format(**values),
@@ -734,85 +767,8 @@ _GREETING_RE = re.compile(
     r"もしもし|お待たせいたしました|いらっしゃいませ)",
     re.IGNORECASE,
 )
-_HOLD_POSITIVE = (
-    "yes",
-    "sure",
-    "we can hold",
-    "can hold",
-    "hold it",
-    "hold one",
-    "hold for",
-    "가능",
-    "됩니다",
-    "보류",
-    "네",
-    "있습니다",
-    "お取り置き",
-    "可能",
-    "できます",
-    "はい",
-)
-_HOLD_NEGATIVE = (
-    "can't hold",
-    "cannot hold",
-    "can not hold",
-    "no hold",
-    "not able to hold",
-    "unable to hold",
-    "no, we can",
-    "보류는 어렵",
-    "보류가 어렵",
-    "보류 불가",
-    "보류는 안",
-    "보류가 안",
-    "보류되지 않",
-    "보류해 드릴 수 없",
-    "보류 못",
-    "안 됩니다",
-    "어렵습니다",
-    "불가능",
-    "안돼요",
-    "안돼",
-    "못 합니다",
-    "못해요",
-    "お取り置きはできません",
-    "お取り置きは難しい",
-    "お取り置きはいたしかね",
-    "お取り置き不可",
-    "取り置きはできません",
-    "できかねます",
-    "できません",
-    "無理です",
-    "不可",
-)
-
-
 def _looks_like_greeting(text: str) -> bool:
     return bool(_GREETING_RE.match((text or "").strip()))
-
-
-def _hold_allowed(text: str | None, *, strict: bool = False) -> bool:
-    lower = (text or "").lower()
-    if not lower.strip():
-        return False
-    if any(marker in lower for marker in _HOLD_NEGATIVE):
-        return False
-    if strict:
-        return any(
-            marker in lower
-            for marker in (
-                "can hold",
-                "we can hold",
-                "hold one",
-                "hold it",
-                "hold for",
-                "able to hold",
-                "보류할 수",
-                "보류 가능",
-                "お取り置きでき",
-            )
-        )
-    return any(marker in lower for marker in _HOLD_POSITIVE)
 
 
 class JudgeLineFlow:
@@ -827,8 +783,11 @@ class JudgeLineFlow:
         authorized: bool | None = None,
         clock: Callable[[], float] = time.time,
         start_time: float | None = None,
+        classifier: Callable[[list[TranscriptTurn], str], ClassifierOutput | None]
+        | None = None,
     ) -> None:
         self.config = config or JudgeLineConfig()
+        self.classifier = classifier
         self.caller_number = caller_number
         self._clock = clock
         self.started_at = self._clock() if start_time is None else float(start_time)
@@ -921,6 +880,13 @@ class JudgeLineFlow:
         self.transcript.append(turn)
         return turn
 
+    def _classify(
+        self, turns: list[TranscriptTurn]
+    ) -> ClassifierOutput | None:
+        if self.classifier is None:
+            return None
+        return self.classifier(turns, self.lang)
+
     def _summary_prompt(self) -> JudgePrompt:
         extraction = self._item_extraction or extract_evidence([], caller_lang=self.lang)
         self.call_result = self._build_call_result(extraction)
@@ -1005,8 +971,11 @@ class JudgeLineFlow:
 
         if self.stage == JudgeStage.AWAIT_ITEM_ANSWER:
             turn = self._append_callee_turn(clean, ts_ms)
-            extraction = extract_evidence([turn], caller_lang=self.lang)
-            if is_non_answer_reply(clean, extraction):
+            verdict = self._classify([turn])
+            extraction = extract_evidence(
+                [turn], caller_lang=self.lang, classifier=verdict
+            )
+            if is_non_answer_reply(clean, extraction.status):
                 self._non_answer_count += 1
                 if self._non_answer_count == 1:
                     prompt = JudgePrompt(
@@ -1060,13 +1029,16 @@ class JudgeLineFlow:
         if self.stage == JudgeStage.AWAIT_HOLD_ANSWER:
             turn = self._append_callee_turn(clean, ts_ms)
             self._hold_turn = turn
+            hold_verdict = self._classify([turn])
             hold_extraction = extract_evidence(
                 [turn],
                 caller_lang=self.lang,
-                allow_bare_affirmative=False,
+                classifier=hold_verdict,
             )
-            self.hold_allowed = _hold_allowed(clean)
-            if hold_turn_invalidates_stock(clean):
+            self.hold_allowed = bool(
+                hold_verdict is not None and hold_verdict.hold == ClassifierHold.AGREED
+            )
+            if veto_hold_text(clean).vetoed:
                 self._item_extraction = downgrade_to_uncertain(hold_extraction)
                 self.hold_allowed = False
             prompt = self._summary_prompt()
@@ -1228,8 +1200,11 @@ class LoopbackInquiryFlow:
         target_number: str = "",
         clock: Callable[[], float] = time.time,
         start_time: float | None = None,
+        classifier: Callable[[list[TranscriptTurn], str], ClassifierOutput | None]
+        | None = None,
     ) -> None:
         self.config = config or JudgeLineConfig()
+        self.classifier = classifier
         self.target_number = target_number or self.config.judge_number
         self._clock = clock
         self.started_at = self._clock() if start_time is None else float(start_time)
@@ -1264,11 +1239,13 @@ class LoopbackInquiryFlow:
         return LoopbackUpdate(stage=self.stage)
 
     def _ask_inquiry_prompt(self) -> JudgePrompt:
+        store = normalize_tts_text(self.config.store_name)
+        item = normalize_tts_text(self.config.item)
         return JudgePrompt(
             kind="ask_item",
             text=(
-                f"Hello, this is an AI assistant calling {self.config.store_name}. "
-                f"Do you have {self.config.item} in stock, and can you hold one for "
+                f"Hello, this is an AI assistant calling {store}. "
+                f"Do you have {item} in stock, and can you hold one for "
                 f"{self._hold_label()}?"
             ),
             lang=self.lang,
@@ -1295,6 +1272,7 @@ class LoopbackInquiryFlow:
         *,
         is_music: bool = False,
         timestamp_ms: Any = 0,
+        classifier_output: ClassifierOutput | None = None,
     ) -> LoopbackUpdate:
         ts_ms = self._parse_timestamp(timestamp_ms)
         hold_tx = self.hold_detector.observe(text, is_music=is_music, timestamp_ms=ts_ms)
@@ -1383,8 +1361,15 @@ class LoopbackInquiryFlow:
                 self._extraction = extract_evidence([], caller_lang=self.lang)
                 return self._to_summary(hold_tx)
             self._answer_turn = turn
-            self._extraction = extract_evidence([turn], caller_lang=self.lang)
-            self.hold_allowed = _hold_allowed(clean, strict=True)
+            verdict = classifier_output
+            if verdict is None and self.classifier is not None:
+                verdict = self.classifier([turn], self.lang)
+            self._extraction = extract_evidence(
+                [turn], caller_lang=self.lang, classifier=verdict
+            )
+            self.hold_allowed = bool(
+                verdict is not None and verdict.hold == ClassifierHold.AGREED
+            )
             return self._to_summary(hold_tx)
 
         return LoopbackUpdate(stage=self.stage, hold_transition=hold_tx)

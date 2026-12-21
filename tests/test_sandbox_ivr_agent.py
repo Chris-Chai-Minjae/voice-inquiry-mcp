@@ -7,6 +7,7 @@ from voice_inquiry_mcp.adapters.sandbox_ivr_agent import (
 )
 from voice_inquiry_mcp.extractor import extract_evidence
 from voice_inquiry_mcp.models import InquiryStatus, TranscriptTurn
+from judge_fakes import verdict
 
 
 def test_sandbox_agent_name_is_distinct():
@@ -37,10 +38,12 @@ def test_sandbox_ivr_full_flow_matches_extractor(lang: str, outcome: str):
     assert t5.stage == SandboxIvrStage.ANSWERED
     assert t5.speaker == "callee"
 
+    classifier_stock = "not_in_stock" if outcome == "denied" else outcome
     extracted = extract_evidence(
         [TranscriptTurn(speaker="callee", text=t5.text, lang=lang)],
         caller_lang="en-US",
         sip_status=200,
+        classifier=verdict(classifier_stock, "not_asked"),
     )
     assert extracted.status == InquiryStatus(outcome)
 

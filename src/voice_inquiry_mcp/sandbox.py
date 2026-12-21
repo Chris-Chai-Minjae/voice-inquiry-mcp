@@ -6,6 +6,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Literal
 
+from voice_inquiry_mcp.classifier import ClassifierHold, ClassifierOutput, ClassifierStock
 from voice_inquiry_mcp.etiquette import EtiquetteGate, load_etiquette_policy
 from voice_inquiry_mcp.extractor import extract_evidence, render_sms_receipt
 from voice_inquiry_mcp.hold_detector import HoldDetector
@@ -326,8 +327,28 @@ def run_sandbox_call(
     )
     t_ms += int(allowed.wait_sec * 1000)
 
-    # Step 8: Anti-hallucination evidence extraction + SMS proof receipt.
-    extracted = extract_evidence(transcript, caller_lang=caller_lang, sip_status=200)
+    # Step 8: Anti-hallucination receipt from the scripted outcome + veto layer.
+    scripted_stock = {
+        "confirmed": ClassifierStock.CONFIRMED,
+        "denied": ClassifierStock.NOT_IN_STOCK,
+    }.get(outcome, ClassifierStock.UNCERTAIN)
+    scripted_hold = (
+        ClassifierHold.NOT_ASKED
+        if scripted_stock != ClassifierStock.UNCERTAIN
+        else ClassifierHold.UNCLEAR
+    )
+    scripted_verdict = ClassifierOutput(
+        stock=scripted_stock,
+        hold=scripted_hold,
+        evidence_quote=callee_reply,
+        reason="scripted sandbox outcome",
+    )
+    extracted = extract_evidence(
+        transcript,
+        caller_lang=caller_lang,
+        sip_status=200,
+        classifier=scripted_verdict,
+    )
     sip_diag = diagnose_sip_error(200, check.normalized_number, "OK")
     receipt = render_sms_receipt(
         target_name=target_name,

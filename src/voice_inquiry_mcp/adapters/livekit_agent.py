@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from voice_inquiry_mcp.etiquette import EtiquetteGate, HangupDecision
+from voice_inquiry_mcp.classifier import ClassifierOutput
 from voice_inquiry_mcp.extractor import ExtractionOutput, extract_evidence, render_sms_receipt
 from voice_inquiry_mcp.hold_detector import HoldDetector, HoldTransition
 from voice_inquiry_mcp.ivr import IvrDecision, IvrNavigator
@@ -367,12 +368,19 @@ class InquirySessionRuntime:
             remote_hangup=remote_hangup,
         )
 
-    def finalize_result(self, *, sip_status: int | None = 200, duration_sec: float = 0.0) -> CallResult:
+    def finalize_result(
+        self,
+        *,
+        sip_status: int | None = 200,
+        duration_sec: float = 0.0,
+        classifier: ClassifierOutput | None = None,
+    ) -> CallResult:
         """Produce the final evidence-backed `CallResult` and SMS Proof Receipt."""
         extraction: ExtractionOutput = extract_evidence(
             self.transcript,
             caller_lang=self.payload.caller_lang,
             sip_status=sip_status,
+            classifier=classifier,
         )
         effective_dry_run = self.config.dry_run or self.payload.dry_run
         receipt = render_sms_receipt(
