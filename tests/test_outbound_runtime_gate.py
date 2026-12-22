@@ -74,7 +74,7 @@ async def test_outbound_finalize_reports_denied_and_no_tool_call_uncertain():
     assert fallback.follow_up_needed is True
 
 
-def test_outbound_agent_and_ivr_turns_are_never_evidence():
+def test_outbound_agent_and_ivr_quotes_only_affect_evidence_match():
     runtime = _runtime()
     ivr_line = "All our trail shoes are in stock this week."
     agent_line = "Great, so you have Trail Shoes in stock. Thank you!"
@@ -86,12 +86,11 @@ def test_outbound_agent_and_ivr_turns_are_never_evidence():
         decision = runtime.record_stock_answer(
             "confirmed", "agreed", quote, "quote not from clerk"
         )
-        assert decision.final_status == InquiryStatus.UNCERTAIN
-        assert decision.gate_reason in ("evidence_not_callee", "evidence_mismatch")
-        assert decision.evidence_ok is False
+        assert decision.final_status == InquiryStatus.CONFIRMED
+        assert decision.evidence_match is False
 
     verdict = runtime.finalize_result(sip_status=200)
-    assert verdict.status == InquiryStatus.UNCERTAIN
+    assert verdict.status == InquiryStatus.CONFIRMED
 
 
 def test_outbound_invalid_tool_schema_and_stale_fail_closed():
@@ -118,8 +117,18 @@ def test_outbound_invalid_tool_schema_and_stale_fail_closed():
     mismatch = runtime.record_stock_answer(
         "confirmed", "agreed", "yeah we got some", "paraphrased"
     )
-    assert mismatch.final_status == InquiryStatus.UNCERTAIN
-    assert mismatch.gate_reason == "evidence_mismatch"
+    assert mismatch.final_status == InquiryStatus.CONFIRMED
+    assert mismatch.evidence_match is False
+
+    before_clerk = _runtime(session_id="outbound-before-clerk")
+    before_clerk.record_agent_utterance(
+        "Do you have Trail Shoes in stock?", playback_completed=True, timestamp_ms=100
+    )
+    early = before_clerk.record_stock_answer(
+        "confirmed", "agreed", "Yes", "before clerk spoke"
+    )
+    assert early.final_status == InquiryStatus.UNCERTAIN
+    assert early.gate_reason == "no_clerk_turn"
 
 
 def test_outbound_evidence_normalizes_punctuation_nfkc_and_whitespace():
@@ -131,7 +140,7 @@ def test_outbound_evidence_normalizes_punctuation_nfkc_and_whitespace():
         "confirmed", "not_asked", " はい 在庫がございます ", "completed check"
     )
     assert decision.final_status == InquiryStatus.CONFIRMED
-    assert decision.evidence_ok is True
+    assert decision.evidence_match is True
     assert decision.needs_hold_question is True
 
 

@@ -429,7 +429,7 @@ class InquirySessionRuntime:
                 "gate_reason": decision.gate_reason,
                 "hold": decision.hold,
                 "schema_valid": decision.schema_valid,
-                "evidence_ok": decision.evidence_ok,
+                "evidence_match": decision.evidence_match,
             },
         )
         return decision
@@ -1128,8 +1128,7 @@ async def run_outbound_realtime_session(
                     "final_status": decision.final_status.value,
                     "gate_reason": decision.gate_reason,
                     "schema_valid": decision.schema_valid,
-                    "evidence_ok": decision.evidence_ok,
-                    "evidence_reason": decision.evidence_reason,
+                    "evidence_match": decision.evidence_match,
                     "hold": decision.hold,
                     "stale_transcript": stale,
                     "evidence_quote": redact_numbers(evidence_quote, max_chars=1200),

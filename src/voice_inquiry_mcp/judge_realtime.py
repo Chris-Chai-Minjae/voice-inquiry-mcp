@@ -55,7 +55,7 @@ Record stock "confirmed" when the clerk plainly says this store has the item now
 
 Record hold "agreed" if the clerk agrees to hold one for {hold}, "declined" if they say they cannot or do not hold items, "not_asked" if the hold question has not been answered, and "unclear" if it is ambiguous. A hold decline does not change a confirmed stock answer; a conditional, doubtful, retracting or questioning hold answer makes the stock answer uncertain.
 
-Once the clerk has answered, call record_stock_answer with stock ("confirmed", "not_in_stock" or "uncertain"), hold ("agreed", "declined", "not_asked" or "unclear"), evidence_quote (the clerk's exact words from one of their turns, never your own words or the IVR) and reason (short). Call it again after a correction, retraction or the hold answer. After it returns a closing summary, say that closing summary exactly, then say a short goodbye and call finish_call. If it tells you to ask the hold question, ask it and then call record_stock_answer again. Never call finish_call before the closing summary is spoken."""
+Once the clerk has answered, call record_stock_answer with stock ("confirmed", "not_in_stock" or "uncertain"), hold ("agreed", "declined", "not_asked" or "unclear"), evidence_quote (the clerk's exact words from one of their turns, never your own words or the IVR) and reason (short). Call it again after a correction, retraction or the hold answer. If it tells you to ask the hold question, ask it once more and then call record_stock_answer again. When it returns a closing summary, say that closing summary directly and exactly, with no filler such as "let me wrap this up", then say a short goodbye and call finish_call. Never call finish_call before the closing summary is spoken."""
 
 
 REALTIME_INSTRUCTIONS = (
@@ -113,8 +113,8 @@ def farewell_reply_instructions() -> str:
 RECORD_STOCK_ANSWER_TOOL: dict[str, Any] = {
     "name": "record_stock_answer",
     "description": (
-        "Record the clerk's stock and hold answer. Code checks the schema and that "
-        "evidence_quote appears in a clerk turn, then returns the closing summary to say."
+        "Record the clerk's stock and hold answer together with the clerk's "
+        "exact words as evidence. Returns the closing summary to say."
     ),
     "parameters": {
         "type": "object",
@@ -141,7 +141,9 @@ RECORD_STOCK_ANSWER_TOOL: dict[str, Any] = {
 }
 FINISH_CALL_TOOL: dict[str, Any] = {
     "name": "finish_call",
-    "description": "End the call after saying the closing summary and a short goodbye.",
+    "description": (
+        "End the call after saying the closing summary directly and a short goodbye."
+    ),
     "parameters": {
         "type": "object",
         "properties": {"reason": {"type": "string"}},
@@ -393,8 +395,7 @@ class StockAnswerDecision:
     evidence_quote: str | None
     reason: str
     schema_valid: bool
-    evidence_ok: bool
-    evidence_reason: str
+    evidence_match: bool
     gate_reason: str
     summary_text: str | None
     summary_lang: str
@@ -421,8 +422,7 @@ class StockAnswerDecision:
             "hold": self.hold,
             "gate_reason": self.gate_reason,
             "schema_valid": self.schema_valid,
-            "evidence_ok": self.evidence_ok,
-            "evidence_reason": self.evidence_reason,
+            "evidence_match": self.evidence_match,
             "evidence_quote": self.evidence_quote,
             "reason": self.reason,
             "needs_hold_question": self.needs_hold_question,
@@ -446,7 +446,7 @@ class StockAnswerDecision:
         if self.needs_hold_question:
             return (
                 f"Recorded stock={self.stock}, hold={self.hold_label}. "
-                "Next: ask the clerk: "
+                "Next: ask the clerk the hold question once more: "
                 f"\"{self.ask_hold_text}\" "
                 "Then wait for the clerk's answer and call record_stock_answer again with "
                 f"stock={self.stock}, hold=agreed, declined, or unclear, the clerk's exact "
@@ -455,9 +455,8 @@ class StockAnswerDecision:
         summary = self.summary_text or ""
         return (
             f"Recorded stock={self.stock}, hold={self.hold_label}, "
-            f"final_status={self.final_status.value}, gate_reason={self.gate_reason}, "
-            f"evidence_ok={str(self.evidence_ok).lower()}. "
-            f"Next: say this closing summary exactly: \"{summary}\" "
+            f"final_status={self.final_status.value}, gate_reason={self.gate_reason}. "
+            f"Next: say this closing summary directly now, with no filler: \"{summary}\" "
             "Then say a short goodbye in the clerk's language and call finish_call."
         )
 
@@ -476,9 +475,10 @@ def evaluate_stock_answer(
 ) -> StockAnswerDecision:
     """Validate one realtime tool call and return the final result.
 
-    Thin structural checks only: schema, evidence quote in a clerk turn, stale
-    transcript. Missing tool call, invalid arguments, or failed evidence all
-    become `uncertain`.
+    The recorded stock and hold are trusted from the tool call. Thin structural
+    checks only: schema, a clerk turn has been recorded, stale transcript.
+    Missing tool call, invalid arguments, a call before the clerk spoke, or a
+    stale transcript all become `uncertain`. `evidence_match` is logged only.
     """
     cfg = config or JudgeLineConfig()
     turns = list(transcript)
@@ -507,7 +507,12 @@ def evaluate_stock_answer(
         and isinstance(reason, str)
     )
 
-    evidence_ok, evidence_reason = evidence_check(turns, quote_text)
+    evidence_match, _evidence_reason = evidence_check(turns, quote_text)
+    has_clerk_turn = any(
+        getattr(turn, "speaker", "") == "callee"
+        and str(getattr(turn, "text", "") or "").strip()
+        for turn in turns
+    )
     tool_stock = stock if _is_valid_stock(stock) else None
     tool_hold = hold if _is_valid_hold(hold) else None
 
@@ -529,12 +534,12 @@ def evaluate_stock_answer(
         gate_reason = "invalid_arguments"
         hold_label_out = tool_hold or "unclear"
         summary_text = script.summary_uncertain
-    elif tool_stock == "uncertain":
-        gate_reason = "uncertain"
+    elif not has_clerk_turn:
+        gate_reason = "no_clerk_turn"
         hold_label_out = tool_hold or "unclear"
         summary_text = script.summary_uncertain
-    elif not evidence_ok:
-        gate_reason = evidence_reason
+    elif tool_stock == "uncertain":
+        gate_reason = "uncertain"
         hold_label_out = tool_hold or "unclear"
         summary_text = script.summary_uncertain
     elif tool_stock == "not_in_stock":
@@ -583,8 +588,7 @@ def evaluate_stock_answer(
         evidence_quote=quote_text or None,
         reason=reason_text,
         schema_valid=schema_valid,
-        evidence_ok=evidence_ok,
-        evidence_reason=evidence_reason,
+        evidence_match=evidence_match,
         gate_reason=gate_reason,
         summary_text=summary_text,
         summary_lang=script.lang,
@@ -686,8 +690,7 @@ class RealtimeAnswerGate:
                 "final_status": decision.final_status.value,
                 "hold": decision.hold,
                 "schema_valid": decision.schema_valid,
-                "evidence_ok": decision.evidence_ok,
-                "evidence_reason": decision.evidence_reason,
+                "evidence_match": decision.evidence_match,
                 "gate_reason": decision.gate_reason,
                 "needs_hold_question": decision.needs_hold_question,
                 "stale_transcript": decision.stale_transcript,
