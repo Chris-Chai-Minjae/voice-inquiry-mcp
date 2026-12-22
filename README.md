@@ -27,16 +27,12 @@ Open `http://127.0.0.1:8765` and run a sandbox call. Nothing dials out.
 
 ## For judges
 
-Twilio Voice AI Hackathon, Track 1. Dial `<JUDGE_TEST_NUMBER>` (listed in the
-Devpost submission) and play the store clerk. The line opens in English and
+Twilio Voice AI Hackathon, Track 1. Dial the number in the judging instructions
+on Devpost and play the store clerk. The line opens in English and
 follows the clerk's language; there is no key menu. The AI plays the customer and
-reads its result back in one sentence. Inbound calls over the phone network
-work: on 2026-12-22 two inbound calls reached the judge line, in both the clerk
-side was spoken by another AI assistant, the first (14:57 KST) was wrongly
-turned into uncertain by the old quote check (now fixed), and the second
-(20:36 KST, version `8ZZTrCHXMuz4`) ended correctly with stock confirmed, hold
-agreed, the result spoken and the agent ending the call. Outbound calls through
-Twilio to US numbers are still blocked by the account (Twilio error 32203).
+reads its result back in one sentence. Inbound calls over the phone network work.
+Outbound calls through Twilio to US numbers are still blocked by the account
+(Twilio error 32203) until it has a business profile.
 Guide: [Test it in 60 seconds](https://chris-chai-minjae.github.io/voice-inquiry-mcp/judge-guide.html)
 ([one-page PDF](submission/judge-guide.pdf)). Project page:
 [chris-chai-minjae.github.io/voice-inquiry-mcp](https://chris-chai-minjae.github.io/voice-inquiry-mcp/).
@@ -200,8 +196,8 @@ python3 scripts/build_demo_video.py --pstn-clip /path/to/pstn-loopback.mp4 --out
   `keyframe_v2_03_pstn.png`, `keyframe_v2_04_console_live_call.png`,
   `keyframe_v2_05_receipt_and_safety.png`, `keyframe_v2_06_judge_line.png`.
 - Captions render in a reserved bottom safe zone below the footer and below the
-  console Proof Receipt panel. The judge line stays masked as
-  `<JUDGE_TEST_NUMBER>`.
+  console Proof Receipt panel. The judge line stays masked; the caption points
+  to the judging instructions on Devpost.
 
 ## License
 

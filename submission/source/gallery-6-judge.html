@@ -31,18 +31,18 @@
 <div class="frame">
   <div class="frame-head"><span class="name">voice-inquiry-mcp</span><span>For judges</span></div>
   <div class="titlerow"><h1>Test it in 60 seconds</h1><span class="status ok">Line live</span></div>
-  <p class="sub">Dial in and play the store clerk. Inbound calls over the phone network work; outbound calls through Twilio to US numbers are still blocked (error 32203). The AI plays the customer, asks about an item, and reads its result back at the end.</p>
+  <p class="sub">Dial in and play the store clerk. Inbound calls over the phone network work. The AI plays the customer, asks about an item, and reads its result back at the end.</p>
   <div class="body">
     <div class="steps">
-      <div class="step card"><span class="n">1</span><b>Call the test line</b><p><span class="num placeholder">&lt;JUDGE_TEST_NUMBER&gt;</span></p><p>From any phone.</p></div>
+      <div class="step card"><span class="n">1</span><b>Call the test line</b><p>Number: in the judging instructions on Devpost.</p><p>From any phone.</p></div>
       <div class="step card"><span class="n">2</span><b>Start talking</b><p>Opens in English and follows your language: English, Korean or Japanese. There is no key menu.</p></div>
       <div class="step card"><span class="n">3</span><b>Answer as the clerk</b><p>The AI asks if an item is in stock and can be held. Reply the way a real clerk would.</p></div>
     </div>
     <p class="try-h">Then try one of these</p>
     <div class="tries">
-      <div class="try"><b>Hedge</b><span class="q">“Maybe next week, I’m not sure.”</span><p>The model is instructed to record uncertain with your exact words.</p></div>
-      <div class="try"><b>Say yes</b><span class="q">“Yes, we have it in stock.”</span><p>The model is instructed to record confirmed and ask about holding one for two hours.</p></div>
-      <div class="try"><b>Say sold out</b><span class="q">“Sorry, we’re sold out.”</span><p>The model is instructed to record not in stock and say the denied summary.</p></div>
+      <div class="try"><b>Hedge</b><span class="q">“Maybe next week, I’m not sure.”</span><p>You should hear that the answer is uncertain.</p></div>
+      <div class="try"><b>Say yes</b><span class="q">“Yes, we have it in stock.”</span><p>The AI should ask if you can hold one for two hours, then read back that it is in stock.</p></div>
+      <div class="try"><b>Say sold out</b><span class="q">“Sorry, we’re sold out.”</span><p>The AI should read back that it is not in stock, then say goodbye.</p></div>
     </div>
     <p class="limits">5 min per call · 40 calls a day total · 3 calls a day per caller · English, Korean and Japanese only</p>
   </div>
