@@ -6,7 +6,7 @@ Everything to upload to Devpost for the Twilio Voice AI Hackathon, Track 1.
 | --- | --- |
 | `devpost.md` | Devpost page copy, section by section |
 | `cover.png` | Cover and thumbnail, 3:2, 2400×1600 |
-| `gallery-1-architecture.png` | Gallery image 1: the six code gates |
+| `gallery-1-architecture.png` | Gallery image 1: tested checks and the realtime judge |
 | `gallery-2-call-flow.png` | Gallery image 2: one call from phone menu to receipt |
 | `gallery-3-receipts.png` | Gallery image 3: receipts from three LiveKit Cloud calls |
 | `gallery-4-console.png` | Gallery image 4: the operator console, annotated |

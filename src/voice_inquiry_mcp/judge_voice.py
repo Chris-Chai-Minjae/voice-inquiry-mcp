@@ -22,10 +22,7 @@ from voice_inquiry_mcp.adapters.livekit_agent import (
     dtmf_code_for_digit,
     run_outbound_realtime_session,
 )
-from voice_inquiry_mcp.extractor import (
-    ExtractionOutput,
-    extraction_from_gate_outcome,
-)
+from voice_inquiry_mcp.extractor import extraction_from_gate_outcome
 from voice_inquiry_mcp.judge_line import (
     JUDGE_LEDGER_SALT_DEFAULT,
     JudgeLineConfig,
@@ -50,7 +47,7 @@ from voice_inquiry_mcp.judge_realtime import (
     set_audio_input_enabled,
     summary_matches_text,
 )
-from voice_inquiry_mcp.models import InquiryStatus, SafetyCheckResult
+from voice_inquiry_mcp.models import SafetyCheckResult
 from voice_inquiry_mcp.redaction import redact_numbers
 from voice_inquiry_mcp.safety import PreDialGuard
 
@@ -310,7 +307,7 @@ async def _run_loopback_inquiry(
             )
             return
 
-    from livekit.agents import Agent, AgentSession, RunContext, function_tool
+    from livekit.agents import Agent, AgentSession, function_tool
     from livekit.agents.inference.realtime import RealtimeModel
 
     settings = RealtimeVoiceSettings.from_env()
@@ -328,6 +325,7 @@ async def _run_loopback_inquiry(
     recorded_item_ids: set[str] = set()
     resolved_item_ids: set[str] = set()
     last_recorded_text = {"text": "", "at": 0.0}
+    assistant_texts: list[str] = []
     state: dict[str, Any] = {"pending_answer": ""}
     background_tasks: set[asyncio.Task[Any]] = set()
 
@@ -411,6 +409,19 @@ async def _run_loopback_inquiry(
             return
         decision = gate.final_decision
         summary = decision.summary_text if decision else None
+        assistant_texts.append(clean)
+        logger.info(
+            "loopback assistant speech",
+            extra={
+                "judge_event": "assistant_speech",
+                "text": _redact_for_log(clean),
+                "source": "model",
+                "matches_recorded_summary": bool(
+                    summary and summary_matches_text(summary, clean)
+                ),
+                "has_recorded_result": decision is not None,
+            },
+        )
         pending_finish: str | None = None
         if summary and summary_matches_text(summary, clean) and not gate.summary_spoken:
             pending_finish = gate.mark_summary_spoken()
@@ -645,8 +656,19 @@ async def _run_loopback_inquiry(
         )
         flow.call_result = flow._build_call_result(flow._extraction)
         if gate.summary_spoken:
-            flow.etiquette.record_agent_turn(flow.script.farewell, playback_completed=True)
+            spoken_farewell = assistant_texts[-1] if assistant_texts else ""
+            flow.etiquette.record_agent_turn(spoken_farewell, playback_completed=True)
             hangup_decision = flow.etiquette.can_end_call()
+            logger.info(
+                "loopback farewell",
+                extra={
+                    "judge_event": "assistant_speech",
+                    "text": _redact_for_log(spoken_farewell),
+                    "source": "model",
+                    "farewell_playback_completed": True,
+                    "farewell_verified": bool(hangup_decision.allowed),
+                },
+            )
         else:
             flow.etiquette.mark_remote_hangup()
             hangup_decision = flow.etiquette.can_end_call(remote_hangup=True)
@@ -816,7 +838,7 @@ async def _run_realtime_judge(
         )
         return
 
-    from livekit.agents import Agent, AgentSession, RunContext, function_tool
+    from livekit.agents import Agent, AgentSession, function_tool
     from livekit.agents.inference.realtime import RealtimeModel
 
     loop = asyncio.get_running_loop()

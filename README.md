@@ -10,7 +10,7 @@ Korean and Japanese. MIT license.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/assets/architecture-dark.png">
-  <img alt="An MCP client calls voice-inquiry-mcp. Six gates run in order: PreDialGuard, IvrNavigator, HoldDetector, WhisperManager, EtiquetteGate and Extractor. Transports: LiveKit Cloud rooms (verified), Twilio Elastic SIP (coming) and an offline sandbox." src="site/assets/architecture-light.png">
+  <img alt="An MCP client calls voice-inquiry-mcp. The realtime model handles the conversation with record_stock_answer; tested checks include PreDialGuard, IvrNavigator, HoldDetector and WhisperManager. Transports: LiveKit Cloud rooms (verified), Twilio Elastic SIP (coming) and an offline sandbox." src="site/assets/architecture-light.png">
 </picture>
 
 ## Quick start, no keys needed
@@ -44,8 +44,8 @@ flowchart TD
     Guard --> IVR["IvrNavigator (auto / guided / preset)"]
     IVR --> Hold["HoldDetector (Hold Music & Auto-Resume)"]
     Hold --> Whisper["WhisperManager (Private Operator Injection)"]
-    Whisper --> Gate["EtiquetteGate (3-State Farewell Lock)"]
-    Gate --> Extractor["Evidence Extractor + SMS Proof Receipt"]
+    Whisper --> Judge["Realtime model (own voice, record_stock_answer)"]
+    Judge --> Receipt["Thin checks + SMS Proof Receipt"]
     Server --> Fallback["check_inventory_fallback (Multi-Store Race)"]
     Server -. optional .-> Twilio["Twilio Elastic SIP + LiveKit Adapter"]
     Server -. offline demo .-> Sandbox["Sandbox Mock Store IVR Simulator"]
@@ -147,9 +147,9 @@ RFC 4733 DTMF digits, and open the **Web / JSON Proof Receipt** link.
 | Dry-run default | `dry_run=True` by default; real PSTN calls require `allowlist` |
 | Hard duration & rate cap | `max_duration_sec=180`, `max_calls_per_hour=10`, no auto-redial |
 | SIP diagnostics | `SIP 480` on `0120` from US origination yields actionable fallback hint |
-| 3-state `EtiquetteGate` | Blocks `end_call`/SIP `BYE` until `last_agent_turn` farewell completes playback (+ `1.0s` wait); `remote_hangup=True` bypasses gracefully |
+| Outbound bridge `EtiquetteGate` | In the outbound call bridge, blocks `end_call`/SIP `BYE` until `last_agent_turn` farewell completes playback (+ `1.0s` wait); `remote_hangup=True` bypasses gracefully |
 | Language packs | Verified: `en-US`, `ko-KR`, `ja-JP`; others fall back to `default` (`experimental`) |
-| Anti-hallucination check | Realtime model records one `record_stock_answer` tool call; code checks only schema and clerk-turn evidence, and ambiguous or missing answers resolve to `uncertain` (never `confirmed`) |
+| Stock answer check | Realtime model records one `record_stock_answer` tool call with the clerk's words as evidence; code checks the tool schema and that a clerk turn was recorded, and logs whether the quote matches a clerk turn as `evidence_match`. Missing tool calls, invalid arguments, calls before the clerk spoke, errors, timeouts and stale transcripts resolve to `uncertain` |
 
 ## Twilio Elastic SIP + LiveKit Integration
 

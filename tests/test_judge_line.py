@@ -11,7 +11,7 @@ from voice_inquiry_mcp.judge_line import (
     is_outbound_caller,
     route_inbound_call,
 )
-from voice_inquiry_mcp.models import EtiquetteState, InquiryStatus
+from voice_inquiry_mcp.models import InquiryStatus
 from judge_fakes import tool_answer
 
 

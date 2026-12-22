@@ -22,7 +22,7 @@ flowchart LR
   telephony audio and DTMF events to an external voice-agent session.
 - Any local SIM bridge MUST sit behind the same `PreDialGuard` (emergency
   number block, prefix block, allowlist, 3-minute hard duration cap, no
-  auto-redial) and 3-state `EtiquetteGate` as the Twilio/LiveKit adapter.
+  auto-redial) and the outbound bridge's `EtiquetteGate` as the Twilio/LiveKit adapter.
 
 ## Scope & Safety Notes
 

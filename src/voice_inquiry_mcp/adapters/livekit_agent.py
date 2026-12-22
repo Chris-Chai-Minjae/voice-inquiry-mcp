@@ -45,6 +45,7 @@ from voice_inquiry_mcp.judge_realtime import (
 from voice_inquiry_mcp.models import (
     CallResult,
     EtiquetteState,
+    InquiryStatus,
     IvrMode,
     SafetyCheckResult,
     TranscriptTurn,
@@ -522,6 +523,30 @@ async def _maybe_await(result: Any) -> Any:
     return result
 
 
+async def _delete_room(ctx: Any) -> None:
+    room = getattr(ctx, "room", None)
+    delete_room = getattr(ctx, "delete_room", None)
+    if callable(delete_room):
+        try:
+            await asyncio.wait_for(_maybe_await(delete_room()), timeout=5.0)
+        except Exception:
+            logger.warning("failed to delete outbound room", exc_info=True)
+        return
+    room_delete = getattr(room, "delete_room", None) if room is not None else None
+    if callable(room_delete):
+        try:
+            await asyncio.wait_for(_maybe_await(room_delete()), timeout=5.0)
+        except Exception:
+            logger.warning("failed to delete outbound room", exc_info=True)
+        return
+    disconnect = getattr(room, "disconnect", None) if room is not None else None
+    if callable(disconnect):
+        try:
+            await asyncio.wait_for(_maybe_await(disconnect()), timeout=5.0)
+        except Exception:
+            logger.warning("failed to disconnect outbound room", exc_info=True)
+
+
 class LiveKitMediaBridge:
     """Testable LiveKit media/DTMF/RPC bridge wrapping `InquirySessionRuntime`.
 
@@ -877,7 +902,7 @@ async def run_outbound_realtime_session(
     max_duration_sec: float | None = None,
 ) -> CallResult:
     """Talk to the store with the realtime model and finalize through the thin gate."""
-    from livekit.agents import Agent, AgentSession, RunContext, function_tool
+    from livekit.agents import Agent, AgentSession, function_tool
     from livekit.agents.inference.realtime import RealtimeModel
 
     from voice_inquiry_mcp.judge_realtime import normalize_evidence, summary_matches_text
@@ -1287,6 +1312,7 @@ async def run_outbound_realtime_session(
             await asyncio.wait_for(session.aclose(), timeout=5.0)
         except Exception:
             pass
+        await _delete_room(ctx)
 
 
 def _require_livekit_agents() -> Any:

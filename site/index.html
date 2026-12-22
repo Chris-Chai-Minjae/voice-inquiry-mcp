@@ -157,13 +157,13 @@
 
   <section class="block" id="how" aria-labelledby="how-h">
     <p class="kicker">How it works</p>
-    <h2 id="how-h">Code decides when to dial, press a key, wait and hang up</h2>
-    <p class="lede">The voice model handles the conversation. Six tested gates around it handle the parts of a phone call that usually go wrong.</p>
+    <h2 id="how-h">The realtime model talks; code handles the phone call mechanics</h2>
+    <p class="lede">The realtime model handles the conversation. Tested checks around it handle the parts of a phone call that usually go wrong.</p>
     <ol class="flow">
       <li><b>Menu</b><p>Reads each prompt and presses the matching digit.</p><div class="ex">“press 1 for store inventory” <span class="key">1</span></div></li>
       <li><b>Hold</b><p>Stays silent through hold music, then speaks when a person picks up.</p><div class="ex">Held 2.0 s in the sandbox run</div></li>
       <li><b>Clerk</b><p>Asks the question. Your private whisper shapes the next one.</p><div class="ex">“could you also let me know if you can hold one for 2 hours?”</div></li>
-      <li><b>Goodbye</b><p>Hangup stays locked until the goodbye has played, plus 1.0 s.</p><div class="ex">“Thank you for your time. Have a great day!”</div></li>
+      <li><b>Goodbye</b><p>The realtime judge says its closing summary and goodbye, then calls <code>finish_call</code>.</p><div class="ex">“Thank you for your time. Have a great day!”</div></li>
       <li><b>Receipt</b><p>Confirmed, denied or uncertain, with the clerk’s exact words.</p><div class="ex">Confirmed, 90%</div></li>
     </ol>
     <div class="arch" aria-hidden="true">
@@ -174,8 +174,8 @@
           <div class="gate"><h3>IvrNavigator</h3><p>Reads the menu and presses the digit</p></div>
           <div class="gate"><h3>HoldDetector</h3><p>Silent on hold, speaks again on pickup</p></div>
           <div class="gate"><h3>WhisperManager</h3><p>Your private note shapes the next question</p></div>
-          <div class="gate"><h3>EtiquetteGate</h3><p>No hangup until the goodbye has played</p></div>
-          <div class="gate"><h3>Extractor</h3><p>Confirmed, denied or uncertain, with the quote</p></div>
+          <div class="gate"><h3>Realtime judge</h3><p>Speaks its own question, summary and goodbye</p></div>
+          <div class="gate"><h3>record_stock_answer</h3><p>Records stock, hold and the clerk’s words as evidence</p></div>
         </div>
       </div>
     </div>
@@ -191,7 +191,7 @@
       <div><span class="n">3</span><b>Answer as the clerk</b><p>The AI asks whether an item is in stock. Reply the way a real clerk would.</p></div>
     </div>
     <div class="tries">
-      <div><b>Hedge</b><span class="q">“Maybe next week, I’m not sure.”</span><p>It reports uncertain, with your words.</p></div>
+      <div><b>Hedge</b><span class="q">“Maybe next week, I’m not sure.”</span><p>It should report uncertain, with your words.</p></div>
       <div><b>Put it on hold</b><span class="q">“Please hold.”</span><p>It goes quiet and waits for you.</p></div>
       <div><b>Say goodbye early</b><span class="q">“Thanks, bye.”</span><p>It finishes its own thank-you first.</p></div>
     </div>
@@ -201,7 +201,7 @@
   <section class="block" id="safety" aria-labelledby="safety-h">
     <p class="kicker">Safety</p>
     <h2 id="safety-h">What it will not do</h2>
-    <p class="lede">Each rule runs in code and has tests. Real calls stay off until you turn them on.</p>
+    <p class="lede">Each listed check runs in code and has tests. Real calls stay off until you turn them on.</p>
     <div class="rules">
       <div><h3>Before it dials</h3><ul>
         <li><b>Call an emergency number</b><code>911 · 112 · 119 · 110 · 1339 · 999 · 000</code></li>
@@ -211,9 +211,9 @@
       </ul></div>
       <div><h3>During the call</h3><ul>
         <li><b>Stay on past three minutes</b><code>max_duration_sec=180</code></li>
-        <li><b>Hang up in the middle of a goodbye</b><code>EtiquetteGate: playback done + 1.0 s</code></li>
+        <li><b>Hang up before the closing summary was spoken</b><code>finish_call: summary_spoken</code></li>
         <li><b>Read your whisper out loud</b><code>WhisperManager: never spoken word for word</code></li>
-        <li><b>Hear “maybe” as “in stock”</b><code>Extractor: hedges resolve to uncertain</code></li>
+        <li><b>Accept a tool call before the clerk spoke</b><code>record_stock_answer: clerk turn required</code></li>
       </ul></div>
     </div>
   </section>

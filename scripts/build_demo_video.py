@@ -66,8 +66,8 @@ TITLE_CAPTION = (
     "and hallucinated confirmations."
 )
 ARCH_CAPTION = (
-    "Deterministic pipeline: PreDialGuard -> IvrNavigator -> HoldDetector -> "
-    "WhisperManager -> EtiquetteGate -> Extractor."
+    "Realtime model in its own voice with thin code checks: PreDialGuard -> IvrNavigator -> "
+    "HoldDetector -> WhisperManager -> record_stock_answer."
 )
 PSTN_PLACEHOLDER_CAPTION = (
     "PLACEHOLDER: Twilio PSTN dial-in pending credentials. "
@@ -310,17 +310,17 @@ def _render_architecture(path: Path) -> Path:
     img, draw = _new_slide()
     y0 = _draw_header(
         draw,
-        "DETERMINISTIC CODE GUARDS",
-        "Deterministic pipeline around realtime voice AI",
-        "Every risky call decision runs in tested Python state machines — not just prompts.",
+        "REALTIME MODEL + TESTED CHECKS",
+        "Realtime conversation with thin code checks around it",
+        "The realtime model carries the conversation; code checks structure, caps and safety.",
     )
     guards = [
         ("PreDialGuard", "Blocks 911 / 0120 / 060", "180s cap + allowlist"),
         ("IvrNavigator", "Auto / guided / preset", "RFC 4733 DTMF"),
         ("HoldDetector", "Suppresses speech", "Auto-resumes human"),
         ("WhisperManager", "Private injection", "Zero verbatim leak"),
-        ("EtiquetteGate", "3-state farewell lock", "Blocks early hangup"),
-        ("Extractor", "Honest JSON status", "en / ko / ja + Web receipt"),
+        ("Realtime judge", "Own voice conversation", "Summary + goodbye"),
+        ("record_stock_answer", "Stock + hold + quote", "Thin checks + receipt"),
     ]
     top = max(y0, 288)
     gap_x = 24

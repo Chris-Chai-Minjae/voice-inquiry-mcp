@@ -35,11 +35,11 @@
 
 | Time | Visual / Shot | On-Screen Callout |
 | --- | --- | --- |
-| 0:20–0:38 | Show the `README.md` Mermaid architecture diagram, highlighting the deterministic pipeline: `PreDialGuard` -> `IvrNavigator` -> `HoldDetector` -> `WhisperManager` -> `EtiquetteGate` -> `Extractor` | **"Deterministic code guards around realtime AI."** |
+| 0:20–0:38 | Show the `README.md` architecture diagram, highlighting the guards and the realtime judge: `PreDialGuard` -> `IvrNavigator` -> `HoldDetector` -> `WhisperManager` -> realtime model with `record_stock_answer` | **"Realtime model in its own voice, thin code checks around it."** |
 | 0:38–0:55 | Pan down to the optional adapter layer (`Twilio Elastic SIP + LiveKit Cloud` with pinned `agent_name`, plus a quick callout to `docs/adapters/android.md` for local SIM bridging) | **MCP (`stdio` / `/mcp`) + Twilio Elastic SIP + LiveKit · Optional Android local-SIM bridge** |
 
 **Voiceover (~80 words):**
-> "Instead of chasing small talk, voice-inquiry-mcp handles the hard work of real phone calls behind a standard MCP server. Every call flows through Twilio Elastic SIP and LiveKit Cloud—with pinned agent names so workers never collide—and an optional Android local-SIM bridge concept for regions where domestic mobile lines matter. What makes it reliable isn't just a better prompt: every risky decision is wrapped in deterministic code guards for DTMF, hold music, operator whispers, farewell etiquette, and evidence extraction."
+> "Instead of chasing small talk, voice-inquiry-mcp handles the hard work of real phone calls behind a standard MCP server. Every call flows through Twilio Elastic SIP and LiveKit Cloud—with pinned agent names so workers never collide—and an optional Android local-SIM bridge concept for regions where domestic mobile lines matter. The realtime model handles the clerk conversation in its own voice, while code keeps the phone-menu, hold, private notes and safety checks."
 
 ---
 
@@ -50,23 +50,23 @@
 | 0:55–1:03 | Explicit **PSTN Dial-In Placeholder** card (notes Twilio credentials pending; live call below uses real LiveKit Cloud WebRTC audio) | **PLACEHOLDER: PSTN Dial-In (Replace After Twilio Access)** |
 | 1:03–1:18 | Live Operator Console (`127.0.0.1:8765`) + **real LiveKit Cloud WebRTC call audio** (`en-US`, `confirmed`): 2-stage ARS DTMF `1 → 2` (dual-tone + RFC 4733) | **2-Stage ARS: DTMF `1 → 2` (RFC 4733 + LiveKit Audio)** |
 | 1:18–1:30 | Zoom into `ivr_path[]` (`1 → 2`) and `[HOLD] agent speech suppressed while waiting` with real hold music followed by human pickup resume | **Hold-Music Detector → Auto-Resume on Human Pickup** |
-| 1:30–1:45 | Highlight Live Whisper (`queued → injected → consumed`, zero verbatim leak) and `EtiquetteGate` (`READY_TO_HANGUP`, `verified=true`) with real farewell audio | **Live Whisper (Zero Leak) + 3-State Etiquette Gate** |
+| 1:30–1:45 | Highlight Live Whisper (`queued → injected → consumed`, zero verbatim leak) and the realtime judge's own closing summary and goodbye | **Live Whisper (Zero Leak) + Realtime Closing Summary** |
 
 **Voiceover (~115 words):**
-> "Note that the PSTN dial-in slot is marked as a placeholder until Twilio credentials are attached—so right now you're hearing real end-to-end audio recorded from our LiveKit Cloud WebRTC rooms. The IVR navigator clears a two-stage ARS menu using RFC 4733 DTMF digits: one, then two—including a real fix for 'press two to speak with staff' prompts caught during live testing. When hold music plays, the Hold Detector suppresses agent speech and resumes on human pickup. Mid-call, a private Live Whisper is injected without leaking verbatim. Finally, the Etiquette Gate locks hangup until the farewell finishes playback."
+> "Note that the PSTN dial-in slot is marked as a placeholder until Twilio credentials are attached—so right now you're hearing real end-to-end audio recorded from our LiveKit Cloud WebRTC rooms. The IVR navigator clears a two-stage ARS menu using RFC 4733 DTMF digits: one, then two—including a real fix for 'press two to speak with staff' prompts caught during live testing. When hold music plays, the Hold Detector suppresses agent speech and resumes on human pickup. Mid-call, a private Live Whisper is injected without leaking verbatim. At the end, the realtime model speaks its own closing summary and goodbye."
 
 ---
 
-### Segment 4 — 1:45–2:15 | Anti-Hallucination Receipt, Personas & A2P-Aware Design
+### Segment 4 — 1:45–2:15 | Realtime Stock Answer, Personas & A2P-Aware Design
 
 | Time | Visual / Shot | On-Screen Callout |
 | --- | --- | --- |
-| 1:45–1:57 | Run scenario `uncertain` (`ko-KR` or `en-US`) and click the **Web / JSON Proof Receipt** link (`/api/calls/{id}/receipt`). Highlight `status: "uncertain"`, `evidence_quote`, and `follow_up_needed: true` | **Hedged Reply → `uncertain` (Never Hallucinated as `confirmed`)** |
+| 1:45–1:57 | Run scenario `uncertain` (`ko-KR` or `en-US`) and click the **Web / JSON Proof Receipt** link (`/api/calls/{id}/receipt`). Highlight `status: "uncertain"`, `evidence_quote`, and `follow_up_needed: true` | **Realtime tool call records the clerk's words as evidence** |
 | 1:57–2:07 | Switch Persona dropdown from `personal` to `business`. Highlight confidentiality redaction (`[REDACTED]`) when a blocked term like `internal budget` appears | **Personas: `personal` vs `business` (Confidentiality Redaction)** |
 | 2:07–2:15 | Point to the `sms_note` field on the JSON receipt card | **US A2P 10DLC-Aware: Web/JSON Receipt First, SMS Optional** |
 
 **Voiceover (~70 words):**
-> "When a clerk says 'maybe next Tuesday, I'm not sure,' the anti-hallucination extractor always returns `uncertain` with the exact evidence quote—never a fake confirmation. Switching from the `personal` to the `business` persona enforces crisp tone and actively redacts blocked confidentiality terms like 'internal budget' before they hit the line. And because US A2P 10DLC restricts outbound SMS for new numbers, our Web and JSON Proof Receipt is primary while SMS remains optional."
+> "When a clerk says 'maybe next Tuesday, I'm not sure,' the realtime model carries the honesty rules in its instructions and records its answer with one `record_stock_answer` tool call, together with the clerk's words as evidence; invalid tool calls, missing answers, errors and timeouts become `uncertain`. Switching from the `personal` to the `business` persona enforces crisp tone and actively redacts blocked confidentiality terms like 'internal budget' before they hit the line. And because US A2P 10DLC restricts outbound SMS for new numbers, our Web and JSON Proof Receipt is primary while SMS remains optional."
 
 ---
 

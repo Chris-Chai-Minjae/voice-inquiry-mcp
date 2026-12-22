@@ -18,7 +18,7 @@ import os
 import statistics
 import sys
 import time
-from collections import defaultdict, deque
+from collections import deque
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -40,9 +40,8 @@ from voice_inquiry_mcp.judge_realtime import (  # noqa: E402
     evaluate_stock_answer,
     fixed_opening_text,
     realtime_instructions,
-    resolve_caller_language,
 )
-from voice_inquiry_mcp.models import InquiryStatus, TranscriptTurn  # noqa: E402
+from voice_inquiry_mcp.models import TranscriptTurn  # noqa: E402
 
 ITEM = "Trail Shoes"
 CFG = JudgeLineConfig(live_mode=True, item=ITEM, store_name="Demo Store", hold_hours=2)
@@ -928,9 +927,7 @@ def main() -> int:
     parser.add_argument("--tokens-per-response", type=int, default=0)
     parser.add_argument("--timeout", type=float, default=25.0)
     parser.add_argument("--out", default="")
-    parser.add_argument(
-        "--env-file", default=os.path.expanduser("~/.config/huhyou/livekit.env")
-    )
+    parser.add_argument("--env-file", default=".env")
     args = parser.parse_args()
     return asyncio.run(run(args))
 

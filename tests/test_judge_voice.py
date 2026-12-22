@@ -108,6 +108,15 @@ def test_judge_voice_logs_tool_gate_summary_and_speech_events():
     assert "remaining_silence <= 0" in src
 
 
+def test_loopback_records_actual_assistant_farewell_not_scripted():
+    src = inspect.getsource(judge_voice._run_loopback_inquiry)
+    assert "assistant_texts.append(clean)" in src
+    assert "spoken_farewell = assistant_texts[-1]" in src
+    assert "record_agent_turn(spoken_farewell, playback_completed=True)" in src
+    assert "record_agent_turn(flow.script.farewell" not in src
+    assert '"assistant_speech"' in src
+
+
 def test_await_transcript_sync_is_reexported():
     assert judge_voice.await_transcript_sync.__name__ == "await_transcript_sync"
 

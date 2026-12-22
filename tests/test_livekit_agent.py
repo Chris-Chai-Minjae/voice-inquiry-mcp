@@ -141,6 +141,28 @@ def test_runtime_wires_all_guards_offline():
     assert "[DRY-RUN]" in result.sms_receipt
 
 
+def test_runtime_non_200_sip_status_becomes_uncertain():
+    payload = InquiryJobPayload(
+        session_id="sip-480-1",
+        target_number="+1-555-0100",
+        target_name="Demo Store",
+        item="Trail Shoes",
+        dry_run=True,
+    )
+    rt = InquirySessionRuntime(payload=payload, config=LiveKitAgentConfig(dry_run=True))
+    rt.handle_incoming_audio_text(
+        "Yes, we have it in stock.", speaker="callee", timestamp_ms=100
+    )
+    rt.record_stock_answer(
+        "confirmed", "agreed", "Yes, we have it in stock.", "ok"
+    )
+    result = rt.finalize_result(sip_status=480, duration_sec=2.0)
+    assert result.status == InquiryStatus.UNCERTAIN
+    assert result.follow_up_needed is True
+    assert result.evidence_quote is None
+    assert result.sip_status == 480
+
+
 def test_runtime_blocks_emergency_number_even_in_dry_run():
     payload = InquiryJobPayload(
         session_id="blocked-1",

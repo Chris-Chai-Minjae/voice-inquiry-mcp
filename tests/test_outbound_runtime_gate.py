@@ -220,6 +220,72 @@ def test_loopback_flow_hold_decline_and_agreement_stay_confirmed():
     assert "can hold one" in summary2.prompt.text
 
 
+@pytest.mark.asyncio
+async def test_outbound_realtime_session_deletes_room_at_end(monkeypatch):
+    import sys
+    import types
+
+    deleted = {"count": 0}
+
+    class _Room:
+        def on(self, *_args, **_kwargs):
+            return None
+
+    class _Ctx:
+        room = _Room()
+
+        async def delete_room(self):
+            deleted["count"] += 1
+
+    class _FakeSession:
+        def __init__(self, *args, **kwargs):
+            self.handlers = {}
+            self.input = type(
+                "Input", (), {"set_audio_enabled": lambda self, value: None}
+            )()
+
+        def on(self, name, fn):
+            self.handlers[name] = fn
+
+        async def start(self, *args, **kwargs):
+            return None
+
+        def generate_reply(self, *args, **kwargs):
+            return None
+
+        async def aclose(self):
+            return None
+
+    class _FakeModel:
+        def __init__(self, *args, **kwargs):
+            return None
+
+    livekit_agents = types.ModuleType("livekit.agents")
+    livekit_agents.Agent = type("Agent", (), {"__init__": lambda self, **kw: None})
+    livekit_agents.AgentSession = _FakeSession
+    livekit_agents.RunContext = type("RunContext", (), {})
+    livekit_agents.function_tool = lambda fn: fn
+    realtime_mod = types.ModuleType("livekit.agents.inference.realtime")
+    realtime_mod.RealtimeModel = _FakeModel
+    inference_mod = types.ModuleType("livekit.agents.inference")
+    inference_mod.realtime = realtime_mod
+    livekit_mod = types.ModuleType("livekit")
+    livekit_mod.agents = livekit_agents
+    monkeypatch.setitem(sys.modules, "livekit", livekit_mod)
+    monkeypatch.setitem(sys.modules, "livekit.agents", livekit_agents)
+    monkeypatch.setitem(sys.modules, "livekit.agents.inference", inference_mod)
+    monkeypatch.setitem(
+        sys.modules, "livekit.agents.inference.realtime", realtime_mod
+    )
+
+    runtime = _runtime(session_id="outbound-delete-1")
+    result = await livekit_agent.run_outbound_realtime_session(
+        _Ctx(), runtime, opening=False, max_duration_sec=0.05
+    )
+    assert result.status == InquiryStatus.UNCERTAIN
+    assert deleted["count"] == 1
+
+
 def test_outbound_runtime_session_wiring_uses_realtime_model_and_thin_gate():
     src = inspect.getsource(livekit_agent.run_outbound_realtime_session)
     assert "outbound_realtime_instructions(runtime_config)" in src

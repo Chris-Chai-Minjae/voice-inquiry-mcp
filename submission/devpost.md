@@ -13,8 +13,8 @@ voice-inquiry-mcp is an MCP server. Any MCP client can give it a store, an item 
 - **Gets through phone menus.** It reads each prompt, picks the matching option and presses the digit with RFC 4733 DTMF. Every key press is logged in `ivr_path[]`.
 - **Waits out hold music.** It stays silent on hold in English, Korean and Japanese, and speaks again when a person picks up.
 - **Takes private notes mid-call.** `whisper_to_call` adds your instruction to the agent's next turn. The note shapes the question and is never read out word for word.
-- **Says goodbye before it hangs up.** A three-state courtesy gate blocks the hangup until the farewell has finished playing. If the clerk hangs up first, the call ends cleanly.
-- **Reports what it heard.** Each call ends confirmed, denied or uncertain, with the clerk's exact words as evidence. A hedge like "maybe next week" is always uncertain.
+- **Says goodbye before it hangs up.** The realtime model speaks its own closing summary and goodbye, then calls `finish_call`. If the clerk hangs up first, the call ends cleanly.
+- **Reports what it heard.** The realtime model talks to the clerk in its own voice and records the answer with one `record_stock_answer` tool call, together with the clerk's words as evidence. Invalid tool calls, missing answers, errors and timeouts become "uncertain".
 - **Tries the next store.** `check_inventory_fallback` calls stores in order and moves on after a no, a SIP 480, a timeout or no answer.
 - **Refuses unsafe calls.** Emergency, toll-free and premium numbers are blocked in code. Real calls are off by default and need an allowlist. Each call is capped at 180 seconds, with at most 10 calls an hour.
 
@@ -29,19 +29,19 @@ voice-inquiry-mcp is an MCP server. Any MCP client can give it a store, an item 
 
 ## Challenges we ran into
 
-- **Hanging up politely.** A "thank you" in the middle of a call is not a goodbye, and sending SIP BYE as soon as speech starts cuts the audio off. The gate waits for playback to finish, then one more second.
-- **Not over-reading hedges.** Clerks say "probably," "I'm not sure," "maybe this afternoon." Negation and hedge rules for three languages send all of these to uncertain and keep the quote.
+- **Hanging up politely.** A "thank you" in the middle of a call is not a goodbye. The realtime model decides when to say its own closing summary and goodbye, then calls `finish_call` to end the call; if the clerk hangs up first, the call ends cleanly.
+- **Letting the realtime model judge the answer.** Clerks say "probably," "I'm not sure," "maybe this afternoon." The model carries the honesty rules in its instructions with English, Korean and Japanese examples and records its answer, together with the clerk's words as evidence, in one tool call.
 - **Korean 010 mobiles versus 010 international dialing.** Country-aware number handling keeps valid local calls open and the emergency and toll-free blocks closed.
 
 ## Accomplishments that we're proud of
 
-- Three end-to-end calls over LiveKit Cloud rooms: English (confirmed), Korean (uncertain) and Japanese (denied), each with the courtesy gate verified.
-- Every safety rule lives in tested code, not in a prompt.
+- Three end-to-end calls over LiveKit Cloud rooms: English (confirmed), Korean (uncertain) and Japanese (denied).
+- Safety guards and caps live in tested code; the realtime model carries the answer judgment in its instructions.
 - Judges can clone the repo and run the full flow offline, with no keys.
 
 ## What we learned
 
-- **Base each rule on something the code can check.** The courtesy gate trusts finished playback rather than a "thank you" in the text, and a result stands only on the clerk's own words in the transcript.
+- **Base each check on something the code can check.** The realtime model records the answer together with the clerk's words as evidence, and code checks the tool schema and that a clerk turn was recorded rather than relying on word lists.
 - **Get reviewed early, and by someone else.** Our first code review, before any live call, rated hedge handling as a P0 bug. Later, an independent review found a path traversal through persona file names and an SMS webhook that accepted requests when its auth token was missing. Both now fail closed and have regression tests.
 - **Live calls find bugs unit tests miss.** During live LiveKit Cloud room tests, a store menu said "Press 2 to speak with product staff," and the navigator, which only knew "press N for ...", fell back to 0. It now reads both. That prompt is a regression test.
 
