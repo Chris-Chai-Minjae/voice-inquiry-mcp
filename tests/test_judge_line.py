@@ -12,7 +12,7 @@ from voice_inquiry_mcp.judge_line import (
     route_inbound_call,
 )
 from voice_inquiry_mcp.models import EtiquetteState, InquiryStatus
-from judge_fakes import recorded_classifier
+from judge_fakes import tool_answer
 
 
 def test_route_inbound_call_and_sip_caller_attribute():
@@ -133,7 +133,6 @@ def test_loopback_flow_navigates_ivr_hold_answers_and_hangs_up_after_gate():
         hold_hours=2,
     )
     flow = LoopbackInquiryFlow(
-        classifier=recorded_classifier,
         config=cfg,
         target_number="+15550100",
         clock=lambda: 1000.0,
@@ -166,8 +165,12 @@ def test_loopback_flow_navigates_ivr_hold_answers_and_hangs_up_after_gate():
     assert "in stock" in resumed.prompt.text
     assert "hold one" in resumed.prompt.text
 
+    answer = "Yes, we have it in stock and we can hold one for two hours."
     summary = flow.observe_callee_text(
-        "Yes, we have it in stock and we can hold one for two hours."
+        answer,
+        tool_result=tool_answer(
+            "confirmed", "agreed", evidence_quote=answer
+        ),
     )
     assert summary.stage == LoopbackStage.AWAIT_SUMMARY_PLAYBACK
     assert summary.call_result is not None
@@ -187,7 +190,6 @@ def test_loopback_flow_navigates_ivr_hold_answers_and_hangs_up_after_gate():
 
 def test_loopback_flow_does_not_claim_hold_without_hold_words():
     flow = LoopbackInquiryFlow(
-        classifier=recorded_classifier,
         config=JudgeLineConfig(live_mode=True, item="Trail Shoes"),
         target_number="+15550100",
     )
@@ -196,8 +198,10 @@ def test_loopback_flow_does_not_claim_hold_without_hold_words():
     flow.observe_callee_text("Press 2 to speak with product staff, or 0 for operator.")
     flow.observe_callee_text("Please hold while we connect you. [hold music]")
     flow.observe_callee_text("Hello, this is Demo Store speaking.")
+    answer = "Yes, we have it in stock and ready for pickup today."
     summary = flow.observe_callee_text(
-        "Yes, we have it in stock and ready for pickup today."
+        answer,
+        tool_result=tool_answer("confirmed", "not_asked", evidence_quote=answer),
     )
     assert summary.prompt is not None
     assert "in stock" in summary.prompt.text
@@ -209,7 +213,6 @@ def test_loopback_flow_does_not_claim_hold_without_hold_words():
 
 def test_loopback_flow_records_sip_failure_without_redial():
     flow = LoopbackInquiryFlow(
-        classifier=recorded_classifier,
         config=JudgeLineConfig(live_mode=True),
         target_number="+15550100",
     )

@@ -15,15 +15,9 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Literal
 
-from voice_inquiry_mcp.classifier import (
-    DEFAULT_CLASSIFIER_MODEL,
-    DEFAULT_CLASSIFIER_TIMEOUT_SEC,
-    ClassifierOutput,
-)
 from voice_inquiry_mcp.etiquette import EtiquetteGate, HangupDecision
 from voice_inquiry_mcp.extractor import (
     ExtractionOutput,
-    extract_evidence,
     extraction_from_gate_outcome,
     render_sms_receipt,
 )
@@ -146,8 +140,6 @@ class JudgeLineConfig:
     tts_voice_id: str = "hpp4J3VqNfWAUOO0d1Us"
     stt_model: str = "scribe_v2"
     sip_outbound_trunk_id: str = ""
-    classifier_model: str = DEFAULT_CLASSIFIER_MODEL
-    classifier_timeout_sec: float = DEFAULT_CLASSIFIER_TIMEOUT_SEC
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -188,16 +180,6 @@ class JudgeLineConfig:
                 JUDGE_SILENCE_TIMEOUT_SEC,
                 5.0,
                 120.0,
-            ),
-        )
-        object.__setattr__(
-            self,
-            "classifier_timeout_sec",
-            _clamp_float(
-                self.classifier_timeout_sec,
-                DEFAULT_CLASSIFIER_TIMEOUT_SEC,
-                0.5,
-                10.0,
             ),
         )
 
@@ -247,16 +229,6 @@ class JudgeLineConfig:
             or "hpp4J3VqNfWAUOO0d1Us",
             stt_model=os.getenv("JUDGE_LINE_STT_MODEL", "scribe_v2").strip() or "scribe_v2",
             sip_outbound_trunk_id=os.getenv("LIVEKIT_SIP_OUTBOUND_TRUNK_ID", "").strip(),
-            classifier_model=os.getenv(
-                "JUDGE_LINE_CLASSIFIER_MODEL", DEFAULT_CLASSIFIER_MODEL
-            ).strip()
-            or DEFAULT_CLASSIFIER_MODEL,
-            classifier_timeout_sec=_clamp_float(
-                os.getenv("JUDGE_LINE_CLASSIFIER_TIMEOUT_SEC"),
-                DEFAULT_CLASSIFIER_TIMEOUT_SEC,
-                0.5,
-                10.0,
-            ),
         )
 
 
@@ -742,17 +714,6 @@ class JudgePrompt:
     stage: JudgeStage
 
 
-_GREETING_RE = re.compile(
-    r"^(?:hello|hi|hey|good (?:morning|afternoon|evening)|"
-    r"demo store(?: speaking)?|how can i help(?: you)?(?: today)?|"
-    r"여보세요|안녕하세요|무엇을 도와드릴까요|"
-    r"もしもし|お待たせいたしました|いらっしゃいませ)",
-    re.IGNORECASE,
-)
-def _looks_like_greeting(text: str) -> bool:
-    return bool(_GREETING_RE.match((text or "").strip()))
-
-
 class LoopbackStage(str, Enum):
     IVR_NAVIGATION = "ivr_navigation"
     HOLD = "hold"
@@ -784,7 +745,12 @@ _PICKUP_RE = re.compile(
 
 
 class LoopbackInquiryFlow:
-    """Outbound inquiry agent flow over a real PSTN call into the mock store IVR."""
+    """Outbound inquiry agent flow over a call into the mock store IVR.
+
+    IVR navigation, hold suppression and etiquette stay deterministic; the stock
+    decision comes from the realtime model's `record_stock_answer` tool call and
+    is validated by the same thin check as the judge line.
+    """
 
     def __init__(
         self,
@@ -793,11 +759,8 @@ class LoopbackInquiryFlow:
         target_number: str = "",
         clock: Callable[[], float] = time.time,
         start_time: float | None = None,
-        classifier: Callable[[list[TranscriptTurn], str], ClassifierOutput | None]
-        | None = None,
     ) -> None:
         self.config = config or JudgeLineConfig()
-        self.classifier = classifier
         self.target_number = target_number or self.config.judge_number
         self._clock = clock
         self.started_at = self._clock() if start_time is None else float(start_time)
@@ -814,7 +777,6 @@ class LoopbackInquiryFlow:
         self.etiquette = EtiquetteGate(lang=self.lang)
         self.transcript: list[TranscriptTurn] = []
         self.stage = LoopbackStage.IVR_NAVIGATION
-        self._non_answer_count = 0
         self._answer_turn: TranscriptTurn | None = None
         self._extraction: ExtractionOutput | None = None
         self.hold_allowed = False
@@ -861,13 +823,46 @@ class LoopbackInquiryFlow:
         self.transcript.append(turn)
         return turn
 
+    def apply_stock_answer(
+        self,
+        *,
+        stock: Any = None,
+        hold: Any = None,
+        evidence_quote: Any = "",
+        reason: Any = "",
+    ) -> Any:
+        """Validate a realtime `record_stock_answer` call on this flow's transcript."""
+        from voice_inquiry_mcp.judge_realtime import evaluate_stock_answer
+
+        outcome = evaluate_stock_answer(
+            self.transcript,
+            stock=stock,
+            hold=hold,
+            evidence_quote=evidence_quote,
+            reason=reason,
+            config=self.config,
+            caller_lang=self.lang,
+            allow_hold_question=False,
+        )
+        self._gate_outcome = outcome
+        self._extraction = extraction_from_gate_outcome(
+            outcome, self.transcript, caller_lang=self.lang
+        )
+        self.hold_allowed = bool(
+            outcome.final_status == InquiryStatus.CONFIRMED and outcome.hold is True
+        )
+        self.hold_unknown = bool(
+            outcome.final_status == InquiryStatus.CONFIRMED and outcome.hold is None
+        )
+        return outcome
+
     def observe_callee_text(
         self,
         text: str,
         *,
         is_music: bool = False,
         timestamp_ms: Any = 0,
-        classifier_output: ClassifierOutput | None = None,
+        tool_result: dict[str, Any] | None = None,
     ) -> LoopbackUpdate:
         ts_ms = self._parse_timestamp(timestamp_ms)
         hold_tx = self.hold_detector.observe(text, is_music=is_music, timestamp_ms=ts_ms)
@@ -949,44 +944,26 @@ class LoopbackInquiryFlow:
             if not clean:
                 return LoopbackUpdate(stage=self.stage, hold_transition=hold_tx)
             turn = self._append_callee_turn(clean, ts_ms)
-            if _looks_like_greeting(clean):
-                self._non_answer_count += 1
-                if self._non_answer_count == 1:
-                    return LoopbackUpdate(stage=self.stage, waiting=True, hold_transition=hold_tx)
-                self._extraction = extract_evidence([], caller_lang=self.lang)
-                return self._to_summary(hold_tx)
             self._answer_turn = turn
-            verdict = classifier_output
-            if verdict is None and self.classifier is not None:
-                verdict = self.classifier([turn], self.lang)
-            from voice_inquiry_mcp.judge_realtime import evaluate_stock_gate
-
-            outcome = evaluate_stock_gate(
-                [turn],
-                classifier=verdict,
-                tool_status=None,
-                config=self.config,
-                caller_lang=self.lang,
-                allow_reask=False,
-                allow_hold_question=False,
-            )
-            self._gate_outcome = outcome
-            self._extraction = extraction_from_gate_outcome(
-                outcome, [turn], caller_lang=self.lang
-            )
-            self.hold_allowed = bool(
-                outcome.final_status == InquiryStatus.CONFIRMED and outcome.hold is True
-            )
-            self.hold_unknown = bool(
-                outcome.final_status == InquiryStatus.CONFIRMED
-                and outcome.hold is None
+            args = tool_result or {}
+            self.apply_stock_answer(
+                stock=args.get("stock"),
+                hold=args.get("hold"),
+                evidence_quote=args.get("evidence_quote", ""),
+                reason=args.get("reason", ""),
             )
             return self._to_summary(hold_tx)
 
         return LoopbackUpdate(stage=self.stage, hold_transition=hold_tx)
 
     def _to_summary(self, hold_tx: HoldTransition) -> LoopbackUpdate:
-        extraction = self._extraction or extract_evidence([], caller_lang=self.lang)
+        extraction = self._extraction or ExtractionOutput(
+            status=InquiryStatus.UNCERTAIN,
+            confidence=0.0,
+            evidence_quote=None,
+            translated_quote=None,
+            follow_up_needed=True,
+        )
         self.call_result = self._build_call_result(extraction)
         if extraction.status == InquiryStatus.CONFIRMED:
             if self.hold_allowed:

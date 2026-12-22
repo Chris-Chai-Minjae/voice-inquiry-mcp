@@ -1,20 +1,26 @@
-import asyncio
+"""Tests for the realtime-free parts of the judge voice runtime."""
+
 import inspect
+import json
 
 import pytest
 
 from voice_inquiry_mcp import judge_voice
-from voice_inquiry_mcp.judge_line import JUDGE_LEDGER_SALT_DEFAULT, JudgeLineConfig
+from voice_inquiry_mcp.judge_line import (
+    JUDGE_LEDGER_SALT_DEFAULT,
+    JudgeLineConfig,
+    LoopbackInquiryFlow,
+    LoopbackStage,
+)
 from voice_inquiry_mcp.judge_voice import (
-    CodeSpeechWhitelist,
     _ledger_salt_is_valid,
     _redact_for_log,
+    _run_loopback_inquiry,
     _run_realtime_judge,
-    await_transcript_sync,
-    gated_transcription_node,
-    gated_tts_node,
-    speech_handle_failed,
+    check_loopback_target,
+    live_entrypoint,
 )
+from voice_inquiry_mcp.models import InquiryStatus
 
 
 @pytest.mark.parametrize(
@@ -61,6 +67,51 @@ def test_config_from_env_does_not_fall_back_to_public_ledger_salt(monkeypatch):
     assert JudgeLineConfig.from_env().ledger_salt == "unique-prod-salt"
 
 
+def test_judge_voice_uses_the_realtime_model_voice_not_code_speech():
+    src = inspect.getsource(judge_voice)
+    assert "realtime_audio_output_node" not in src
+    assert "def tts_node" not in src
+    assert "def transcription_node" not in src
+    assert "Agent.default.tts_node" not in src
+    assert "gated_tts_node" not in src
+    assert "gated_transcription_node" not in src
+    assert "CodeSpeechWhitelist" not in src
+    assert "tts_text_dropped" not in src
+    assert "transcript_text_dropped" not in src
+    assert "reply_required" not in src
+    assert "StockAnswerClassifier" not in src
+    assert "classifier.classify" not in src
+    assert "realtime_instructions(config)" in src
+    assert "outbound_realtime_instructions(config)" in src
+    assert "generate_reply(" in src
+    assert "llm=rt_model" in src
+    assert "record_stock_answer" in src
+    assert "finish_call" in src
+    judge_src = inspect.getsource(judge_voice._run_realtime_judge)
+    assert "session.say(" not in judge_src
+    assert "elevenlabs" not in judge_src
+    assert "classifier" not in judge_src.lower()
+
+
+def test_judge_voice_logs_tool_gate_summary_and_speech_events():
+    src = inspect.getsource(judge_voice)
+    assert '"tool_result"' in src
+    assert '"gate_decision"' in src
+    assert '"summary_spoken"' in src
+    assert "summary_matches_result=True" in src
+    assert '"assistant_speech"' in src
+    assert 'source="model"' in src
+    assert '"final_result"' in src
+    assert "summary_spoken=gate.summary_spoken" in src
+    assert "recorded_stock=payload.get(\"recorded_stock\")" in src
+    assert "silence_timeout_sec" in src
+    assert "remaining_silence <= 0" in src
+
+
+def test_await_transcript_sync_is_reexported():
+    assert judge_voice.await_transcript_sync.__name__ == "await_transcript_sync"
+
+
 @pytest.mark.asyncio
 async def test_realtime_judge_refuses_to_start_with_missing_or_default_salt(caplog):
     for salt in ("", JUDGE_LEDGER_SALT_DEFAULT):
@@ -75,366 +126,331 @@ async def test_realtime_judge_refuses_to_start_with_missing_or_default_salt(capl
     assert reasons.count("ledger_salt_missing_or_default") == 2
 
 
-@pytest.mark.asyncio
-async def test_await_transcript_sync_waits_for_committed_turns():
-    pending = {"count": 2}
-    pending_event = asyncio.Event()
-    transcript_event = asyncio.Event()
-    has_transcript = {"value": False}
+def test_check_loopback_target_allowlists_only_the_judge_number():
+    cfg = JudgeLineConfig(live_mode=True, judge_number="+15550100")
+    allowed = check_loopback_target(cfg, "+1-555-0100")
+    assert allowed.allowed is True
+    assert allowed.dry_run is False
+    blocked = check_loopback_target(cfg, "+15550101")
+    assert blocked.allowed is False
+    assert blocked.rule_triggered == "allowlist_required"
 
-    async def finish_transcription():
-        await asyncio.sleep(0.02)
-        pending["count"] = 1
-        pending_event.clear()
-        await asyncio.sleep(0.02)
-        pending["count"] = 0
-        has_transcript["value"] = True
-        pending_event.set()
-        transcript_event.set()
-
-    waiter = asyncio.create_task(
-        await_transcript_sync(
-            pending=lambda: pending["count"],
-            pending_event=pending_event,
-            transcript_event=transcript_event,
-            has_transcript=lambda: has_transcript["value"],
-            timeout=1.5,
-        )
+    no_judge = check_loopback_target(
+        JudgeLineConfig(live_mode=True, judge_number=""),
+        "+15550100",
     )
-    await finish_transcription()
-    assert await waiter is True
+    assert no_judge.allowed is False
 
-
-@pytest.mark.asyncio
-async def test_await_transcript_sync_fails_closed_on_timeout():
-    pending_event = asyncio.Event()
-    transcript_event = asyncio.Event()
-    ok = await await_transcript_sync(
-        pending=lambda: 1,
-        pending_event=pending_event,
-        transcript_event=transcript_event,
-        has_transcript=lambda: True,
-        timeout=0.05,
+    dry = check_loopback_target(cfg, "+15550100")
+    assert dry.allowed is True
+    dry_default = check_loopback_target(
+        JudgeLineConfig(judge_number="+15550100"),
+        "+15550100",
     )
-    assert ok is False
-
-    transcript_event.clear()
-    ok_empty = await await_transcript_sync(
-        pending=lambda: 0,
-        pending_event=pending_event,
-        transcript_event=transcript_event,
-        has_transcript=lambda: False,
-        timeout=0.05,
-    )
-    assert ok_empty is False
+    assert dry_default.dry_run is True
 
 
-def test_realtime_judge_speaks_fixed_lines_from_code_and_drops_free_model_audio():
-    src = inspect.getsource(judge_voice)
-    assert "generate_reply" not in src
-    assert "session.say(" in src
-    assert "tts=tts" in src
-    assert "def realtime_audio_output_node" in src
-    assert "ToolResult(decision.to_json(), reply_required=False)" in src
-    assert "ToolResult(json.dumps(result), reply_required=False)" in src
-    assert '"summary_speech"' in src
-    assert "_speak_silence_farewell_and_finish" in src
-    assert "remaining_silence <= 0" in src
-    assert "silence_timeout_sec" in src
-
-
-def test_summary_playout_is_not_awaited_inside_the_tool_and_marks_after_playout():
-    src = inspect.getsource(judge_voice)
-    tool_start = src.index("async def record_stock_result(")
-    tool_end = src.index("async def finish_call(", tool_start)
-    tool_src = src[tool_start:tool_end]
-    assert "wait_for_playout" not in tool_src
-    assert "await_transcript_sync(" in tool_src
-    assert "stale_transcript=stale" in tool_src
-    assert "_spawn_task(" in tool_src
-    finish_src = src[tool_end:src.index("def _on_user_transcribed", tool_end)]
-    assert 'request_finish(reason or "completed", near_cap=near_cap)' in finish_src
-    summary_start = src.index("async def _speak_summary_then_farewell")
-    summary_end = src.index("async def _speak_silence_farewell_and_finish", summary_start)
-    summary_src = src[summary_start:summary_end]
-    assert summary_src.index("await _code_say(summary") < summary_src.index(
-        "gate.mark_summary_spoken()"
-    )
-    assert "summary_verbatim=summary == decision.summary_text" in summary_src
-
-
-def test_judge_voice_uses_code_tts_key_guard():
-    src = inspect.getsource(judge_voice)
-    assert "ELEVENLABS_API_KEY is required for code-spoken lines" in src
-    assert "_set_audio_input_enabled(session, False)" in src
-
-
-def test_realtime_judge_filters_model_tts_and_transcripts_to_code_lines():
-    src = inspect.getsource(judge_voice)
-    assert "def tts_node" in src
-    assert "def transcription_node" in src
-    assert "Agent.default.tts_node" in src
-    assert "gated_tts_node" in src
-    assert "gated_transcription_node" in src
-    assert '"tts_text_dropped"' in src
-    assert '"transcript_text_dropped"' in src
-
-
-@pytest.mark.asyncio
-async def test_gated_tts_node_drops_model_text_and_allows_registered_code_line():
-    whitelist = CodeSpeechWhitelist()
-    synthesized: list[str] = []
-    dropped: list[str] = []
-
-    async def fake_synthesize(chunks):
-        text = ""
-        async for chunk in chunks:
-            text += chunk
-        synthesized.append(text)
-        yield b"audio-frame"
-
-    async def model_text():
-        yield "Great, "
-        yield "you have them in stock!"
-
-    frames = [
-        frame
-        async for frame in gated_tts_node(
-            model_text(),
-            synthesize=fake_synthesize,
-            whitelist=whitelist,
-            on_dropped=dropped.append,
-        )
-    ]
-    assert frames == []
-    assert synthesized == []
-    assert dropped == ["Great, you have them in stock!"]
-
-    line = (
-        "Here is the result: Demo Store has Trail Shoes in stock "
-        "and can hold one for two hours."
-    )
-    whitelist.register(line)
-
-    async def code_text():
-        yield line
-
-    frames = [
-        frame
-        async for frame in gated_tts_node(
-            code_text(),
-            synthesize=fake_synthesize,
-            whitelist=whitelist,
-            on_dropped=dropped.append,
-        )
-    ]
-    assert frames == [b"audio-frame"]
-    assert synthesized == [line]
-    assert len(dropped) == 1
-
-
-@pytest.mark.asyncio
-async def test_gated_transcription_node_drops_model_text_and_allows_code_line():
-    whitelist = CodeSpeechWhitelist()
-    dropped: list[str] = []
-
-    async def model_text():
-        yield "Demo Store has Trail Shoes in stock."
-
-    out = [
-        chunk
-        async for chunk in gated_transcription_node(
-            model_text(),
-            whitelist=whitelist,
-            on_dropped=dropped.append,
-        )
-    ]
-    assert out == []
-    assert dropped == ["Demo Store has Trail Shoes in stock."]
-
-    line = "Thank you for your time. Goodbye!"
-    whitelist.register(line)
-
-    async def code_text():
-        yield line
-
-    out = [
-        chunk
-        async for chunk in gated_transcription_node(
-            code_text(),
-            whitelist=whitelist,
-            on_dropped=dropped.append,
-        )
-    ]
-    assert out == [line]
-    assert len(dropped) == 1
-
-
-class _FakeSpeechHandle:
-    def __init__(self, *, interrupted=False, error=None):
-        self.interrupted = interrupted
-        self._error = error
-
-    def exception(self):
-        return self._error
-
-
-def test_speech_handle_failure_detects_interruption_exception_and_tts_errors():
-    assert (
-        speech_handle_failed(
-            _FakeSpeechHandle(),
-            tts_errors_before=0,
-            tts_error_total=0,
-        )
-        is False
-    )
-    assert (
-        speech_handle_failed(
-            _FakeSpeechHandle(interrupted=True),
-            tts_errors_before=0,
-            tts_error_total=0,
-        )
-        is True
-    )
-    assert (
-        speech_handle_failed(
-            _FakeSpeechHandle(error=RuntimeError("tts failed")),
-            tts_errors_before=0,
-            tts_error_total=0,
-        )
-        is True
-    )
-    assert (
-        speech_handle_failed(
-            _FakeSpeechHandle(),
-            tts_errors_before=2,
-            tts_error_total=3,
-        )
-        is True
-    )
-
-
-class _FakeCtx:
-    def __init__(self):
-        self.deleted = 0
-
-    async def delete_room(self):
-        self.deleted += 1
-
-
-@pytest.mark.asyncio
-async def test_missing_salt_or_tts_key_hangs_up_the_room(monkeypatch, tmp_path):
-    ledger = tmp_path / "guard.json"
-    monkeypatch.setenv("JUDGE_LINE_GUARD_LEDGER", str(ledger))
-    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
-    monkeypatch.delenv("ELEVEN_API_KEY", raising=False)
-
-    salt_ctx = _FakeCtx()
-    await _run_realtime_judge(
-        salt_ctx,
-        JudgeLineConfig(live_mode=True, ledger_salt=""),
-        "+15550101",
-    )
-    assert salt_ctx.deleted == 1
-
-    key_ctx = _FakeCtx()
-    await _run_realtime_judge(
-        key_ctx,
-        JudgeLineConfig(live_mode=True, ledger_salt="production-salt"),
-        "+15550101",
-    )
-    assert key_ctx.deleted == 1
-
-
-def test_summary_and_opening_failures_end_the_call_without_marking_summary_spoken():
-    src = inspect.getsource(judge_voice)
-    assert "opening_speech_failed" in src
-    assert "if not opening_ok:" in src
-    assert "summary_speech_failed" in src
-    summary_start = src.index("async def _speak_summary_then_farewell")
-    summary_end = src.index("async def _speak_silence_farewell_and_finish", summary_start)
-    summary_src = src[summary_start:summary_end]
-    assert summary_src.index("if not started:") < summary_src.index(
-        "gate.mark_summary_spoken()"
-    )
-    assert "finish_event.set()" in summary_src.split("gate.mark_summary_spoken()")[0]
-    assert '"code_speech_failed"' in src
-    assert 'session.on("error", _on_session_error)' in src
-
-
-def test_is_unrecoverable_tts_error_only_counts_unrecoverable():
-    from voice_inquiry_mcp.judge_voice import is_unrecoverable_tts_error
-
-    class _Err:
-        def __init__(self, type_, recoverable):
-            self.type = type_
-            self.recoverable = recoverable
-
-    assert is_unrecoverable_tts_error(_Err("tts_error", True)) is False
-    assert is_unrecoverable_tts_error(_Err("tts_error", False)) is True
-    assert is_unrecoverable_tts_error(_Err("stt_error", False)) is False
-    src = inspect.getsource(judge_voice)
-    assert "if is_unrecoverable_tts_error(error):" in src
-
-
-def test_recoverable_tts_error_that_succeeds_on_retry_is_success():
-    handle = _FakeSpeechHandle()
-    # A recoverable error was retried and succeeded: the unrecoverable count did
-    # not change and the handle finished without an exception.
-    assert (
-        speech_handle_failed(
-            handle,
-            tts_errors_before=0,
-            tts_error_total=0,
-        )
-        is False
-    )
-
-
-def test_markdown_and_emoji_names_are_normalized_before_whitelist_match():
-    from voice_inquiry_mcp.judge_line import build_judge_script
-    from voice_inquiry_mcp.judge_realtime import fixed_opening_text
-    from voice_inquiry_mcp.speech_text import normalize_tts_text
-
+def test_loopback_flow_uses_the_shared_thin_check():
     cfg = JudgeLineConfig(
-        item="**Trail Shoes** 👟",
-        store_name="# Demo Store 🎉",
+        live_mode=True,
+        item="Trail Shoes",
+        store_name="Demo Store",
         hold_hours=2,
     )
-    opening = fixed_opening_text(cfg)
-    assert "**" not in opening
-    assert "🎉" not in opening
-    assert "👟" not in opening
-    assert "# " not in opening
-    assert "Trail Shoes" in opening
-    assert "Demo Store" in opening
-    script = build_judge_script(
-        "en-US",
-        item=cfg.item,
-        store_name=cfg.store_name,
-        hold_hours=2,
+    flow = LoopbackInquiryFlow(
+        config=cfg,
+        target_number="+15550100",
+        clock=lambda: 1000.0,
+        start_time=1000.0,
     )
-    assert "**" not in script.summary_confirmed
-    assert "🎉" not in script.summary_confirmed
+    assert flow.start().stage == LoopbackStage.IVR_NAVIGATION
 
-    whitelist = CodeSpeechWhitelist()
-    raw_line = "**Demo Store** has Trail Shoes in stock. 🎉"
-    whitelist.register(raw_line)
-    livekit_filtered = normalize_tts_text(raw_line)
-    assert livekit_filtered == "Demo Store has Trail Shoes in stock. "
-    assert whitelist.allows(livekit_filtered) is True
+    first = flow.observe_callee_text(
+        "Welcome to Demo Store. Press 1 for store inventory, or 2 for store hours."
+    )
+    assert first.dtmf_digit == "1"
+    second = flow.observe_callee_text(
+        "Press 2 to speak with product staff, or 0 for operator."
+    )
+    assert second.dtmf_digit == "2"
+    assert [step.digit_sent for step in flow.ivr.path] == ["1", "2"]
+
+    hold = flow.observe_callee_text(
+        "Please hold while we connect you to an associate. [hold music]"
+    )
+    assert hold.stage == LoopbackStage.HOLD
+    assert hold.suppress_speech is True
+
+    resumed = flow.observe_callee_text(
+        "Hello, this is Demo Store speaking. How can I help you today?"
+    )
+    assert resumed.stage == LoopbackStage.AWAIT_ANSWER
+    assert resumed.resumed is True
+    assert resumed.prompt is not None
+    assert "in stock" in resumed.prompt.text
+    assert "hold one" in resumed.prompt.text
+
+    answer = "Yes, we have it in stock and we can hold one for two hours."
+    summary = flow.observe_callee_text(
+        answer,
+        tool_result={
+            "stock": "confirmed",
+            "hold": "agreed",
+            "evidence_quote": answer,
+            "reason": "ok",
+        },
+    )
+    assert summary.stage == LoopbackStage.AWAIT_SUMMARY_PLAYBACK
+    assert summary.call_result is not None
+    assert summary.call_result.status == InquiryStatus.CONFIRMED
+    assert summary.call_result.ivr_path[0].digit_sent == "1"
+    assert summary.call_result.ivr_path[1].digit_sent == "2"
+    assert "can hold one for two hours" in summary.prompt.text
+
+    farewell = flow.on_summary_playback_completed()
+    assert farewell.kind == "farewell"
+    decision = flow.on_farewell_playback_completed()
+    assert decision.allowed is True
+    assert decision.wait_sec == 1.0
+    assert flow.stage == LoopbackStage.ENDED
+    assert flow.call_result.etiquette_verified is True
 
 
-def test_judge_voice_logs_classifier_veto_and_hold_unparsed_components():
-    src = inspect.getsource(judge_voice)
-    assert "classifier.classify(" in src
-    assert '"classifier_result"' in src
-    assert '"classifier_error"' in src
-    assert '"gate_decision"' in src
-    assert "classifier_status=decision.classifier_status.value" in src
-    assert "classifier_hold=decision.classifier_hold.value" in src
-    assert "veto_reason=decision.veto_reason" in src
-    assert "evidence_ok=decision.evidence_ok" in src
-    assert "classifier_latency_ms" in src
-    assert '"hold_unparsed"' in src
-    assert "hold_unparsed=decision.hold_unparsed" in src
+def test_loopback_flow_without_tool_call_and_with_tool_evidence_failure_are_uncertain():
+    flow = LoopbackInquiryFlow(
+        config=JudgeLineConfig(live_mode=True, item="Trail Shoes"),
+        target_number="+15550100",
+    )
+    flow.start()
+    flow.observe_callee_text("Welcome to Demo Store. Press 1 for store inventory.")
+    flow.observe_callee_text("Press 2 to speak with product staff, or 0 for operator.")
+    flow.observe_callee_text("Please hold while we connect you. [hold music]")
+    flow.observe_callee_text("Hello, this is Demo Store speaking.")
+    summary = flow.observe_callee_text("Yes, we have it in stock.")
+    assert summary.call_result is not None
+    assert summary.call_result.status == InquiryStatus.UNCERTAIN
+    assert summary.prompt is not None
+    assert "uncertain" in summary.prompt.text.lower()
+
+    flow2 = LoopbackInquiryFlow(
+        config=JudgeLineConfig(live_mode=True, item="Trail Shoes"),
+        target_number="+15550100",
+    )
+    flow2.start()
+    flow2.observe_callee_text("Welcome to Demo Store. Press 1 for store inventory.")
+    flow2.observe_callee_text("Press 2 to speak with product staff, or 0 for operator.")
+    flow2.observe_callee_text("Please hold while we connect you. [hold music]")
+    flow2.observe_callee_text("Hello, this is Demo Store speaking.")
+    answer = "We don't put items on hold, sorry, store policy."
+    summary2 = flow2.observe_callee_text(
+        answer,
+        tool_result={
+            "stock": "confirmed",
+            "hold": "declined",
+            "evidence_quote": answer,
+            "reason": "hold declined",
+        },
+    )
+    assert summary2.call_result is not None
+    assert summary2.call_result.status == InquiryStatus.CONFIRMED
+    assert "cannot hold one" in summary2.prompt.text
+
+    flow3 = LoopbackInquiryFlow(
+        config=JudgeLineConfig(live_mode=True, item="Trail Shoes"),
+        target_number="+15550100",
+    )
+    flow3.start()
+    flow3.observe_callee_text("Welcome to Demo Store. Press 1 for store inventory.")
+    flow3.observe_callee_text("Press 2 to speak with product staff, or 0 for operator.")
+    flow3.observe_callee_text("Please hold while we connect you. [hold music]")
+    flow3.observe_callee_text("Hello, this is Demo Store speaking.")
+    answer3 = "You got it, I'll stash a pair in the back for a couple hours."
+    summary3 = flow3.observe_callee_text(
+        answer3,
+        tool_result={
+            "stock": "confirmed",
+            "hold": "agreed",
+            "evidence_quote": answer3,
+            "reason": "hold agreed",
+        },
+    )
+    assert summary3.call_result is not None
+    assert summary3.call_result.status == InquiryStatus.CONFIRMED
+    assert "can hold one for two hours" in summary3.prompt.text
+
+
+def test_loopback_flow_does_not_claim_hold_without_hold_word():
+    flow = LoopbackInquiryFlow(
+        config=JudgeLineConfig(live_mode=True, item="Trail Shoes"),
+        target_number="+15550100",
+    )
+    flow.start()
+    flow.observe_callee_text("Welcome to Demo Store. Press 1 for store inventory.")
+    flow.observe_callee_text("Press 2 to speak with product staff, or 0 for operator.")
+    flow.observe_callee_text("Please hold while we connect you. [hold music]")
+    flow.observe_callee_text("Hello, this is Demo Store speaking.")
+    answer = "Yes, we have it in stock and ready for pickup today."
+    summary = flow.observe_callee_text(
+        answer,
+        tool_result={
+            "stock": "confirmed",
+            "hold": "not_asked",
+            "evidence_quote": answer,
+            "reason": "ok",
+        },
+    )
+    assert summary.prompt is not None
+    assert "in stock" in summary.prompt.text
+    assert "cannot hold" not in summary.prompt.text
+    assert "can hold" not in summary.prompt.text
+    assert summary.call_result is not None
+    assert summary.call_result.status == InquiryStatus.CONFIRMED
+
+
+def test_loopback_flow_records_sip_failure_without_redial():
+    flow = LoopbackInquiryFlow(
+        config=JudgeLineConfig(live_mode=True),
+        target_number="+15550100",
+    )
+    update = flow.record_sip_failure(480, "Temporarily Unavailable")
+    assert update.stage == LoopbackStage.ENDED
+    assert update.call_result is not None
+    assert update.call_result.status == InquiryStatus.UNCERTAIN
+    assert update.call_result.sip_status == 480
+    assert update.call_result.sip_diagnostic is not None
+    assert update.call_result.sip_diagnostic.action == "fallback"
+    assert update.call_result.sip_diagnostic.retryable is False
+    assert update.hangup is not None
+    assert update.hangup.allowed is True
+
+
+@pytest.mark.asyncio
+async def test_live_entrypoint_outbound_test_mode_uses_runtime_without_dialing(
+    monkeypatch,
+):
+    captured = {}
+
+    async def fake_run(ctx, runtime, **kwargs):
+        captured["runtime"] = runtime
+        captured["room"] = ctx.room.name
+        return None
+
+    class _Sip:
+        async def create_sip_participant(self, *args, **kwargs):
+            raise AssertionError("test-room outbound mode must not dial")
+
+    class _Room:
+        name = "outbound-test-room"
+
+    class _Job:
+        metadata = json.dumps(
+            {
+                "mode": "outbound",
+                "session_id": "outbound-check-1",
+                "target_number": "webrtc-mock-store",
+                "target_name": "Demo Store",
+                "item": "Trail Shoes",
+            }
+        )
+
+    class _Ctx:
+        job = _Job()
+        room = _Room()
+        api = type("Api", (), {"sip": _Sip()})()
+
+        async def connect(self):
+            return None
+
+    monkeypatch.setenv("JUDGE_LINE_LIVE_MODE", "true")
+    monkeypatch.setattr(
+        "voice_inquiry_mcp.judge_voice.run_outbound_realtime_session", fake_run
+    )
+    await live_entrypoint(_Ctx(), role="inquiry")
+    assert captured["room"] == "outbound-test-room"
+    assert captured["runtime"].payload.session_id == "outbound-check-1"
+    assert captured["runtime"].payload.target_number == "webrtc-mock-store"
+
+
+@pytest.mark.asyncio
+async def test_loopback_webrtc_mode_never_calls_create_sip_participant(monkeypatch):
+    class _Sip:
+        async def create_sip_participant(self, *args, **kwargs):
+            raise AssertionError("WebRTC loopback test mode must not dial")
+
+    class _Room:
+        name = "loopback-test-room"
+
+        def on(self, *args, **kwargs):
+            return None
+
+    class _Ctx:
+        room = _Room()
+        api = type("Api", (), {"sip": _Sip()})()
+
+        async def delete_room(self, *args):
+            return None
+
+    class _FakeSession:
+        def __init__(self, *args, **kwargs):
+            self.handlers = {}
+            self.input = type(
+                "I", (), {"set_audio_enabled": lambda self, value: None}
+            )()
+
+        def on(self, name, fn):
+            self.handlers[name] = fn
+
+        async def start(self, *args, **kwargs):
+            return None
+
+        def generate_reply(self, *args, **kwargs):
+            return None
+
+        async def aclose(self):
+            return None
+
+    class _FakeModel:
+        def __init__(self, *args, **kwargs):
+            return None
+
+    import sys
+    import types
+
+    livekit_agents = types.ModuleType("livekit.agents")
+    livekit_agents.Agent = type("Agent", (), {"__init__": lambda self, **kw: None})
+    livekit_agents.AgentSession = _FakeSession
+    livekit_agents.RunContext = type("RunContext", (), {})
+    livekit_agents.function_tool = lambda fn: fn
+    realtime_mod = types.ModuleType("livekit.agents.inference.realtime")
+    realtime_mod.RealtimeModel = _FakeModel
+    inference_mod = types.ModuleType("livekit.agents.inference")
+    inference_mod.realtime = realtime_mod
+    livekit_mod = types.ModuleType("livekit")
+    api_mod = types.ModuleType("livekit.api")
+    api_mod.SipCallError = type("SipCallError", (Exception,), {})
+    api_mod.CreateSIPParticipantRequest = lambda **kwargs: kwargs
+    api_mod.LiveKitAPI = lambda *args, **kwargs: None
+    livekit_mod.api = api_mod
+    monkeypatch.setitem(sys.modules, "livekit", livekit_mod)
+    monkeypatch.setitem(sys.modules, "livekit.agents", livekit_agents)
+    monkeypatch.setitem(sys.modules, "livekit.agents.inference", inference_mod)
+    monkeypatch.setitem(
+        sys.modules, "livekit.agents.inference.realtime", realtime_mod
+    )
+
+    config = JudgeLineConfig(
+        live_mode=True,
+        item="Trail Shoes",
+        store_name="Demo Store",
+        sip_outbound_trunk_id="",
+        max_call_seconds=1,
+    )
+    await _run_loopback_inquiry(
+        _Ctx(),
+        config,
+        {
+            "mode": "loopback",
+            "transport": "webrtc",
+            "target_number": "webrtc-mock-store",
+        },
+    )

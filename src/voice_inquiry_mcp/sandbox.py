@@ -6,7 +6,6 @@ import uuid
 from dataclasses import dataclass
 from typing import Literal
 
-from voice_inquiry_mcp.classifier import ClassifierHold, ClassifierOutput, ClassifierStock
 from voice_inquiry_mcp.etiquette import EtiquetteGate, load_etiquette_policy
 from voice_inquiry_mcp.extractor import (
     extraction_from_gate_outcome,
@@ -15,7 +14,7 @@ from voice_inquiry_mcp.extractor import (
 from voice_inquiry_mcp.hold_detector import HoldDetector
 from voice_inquiry_mcp.ivr import IvrNavigator
 from voice_inquiry_mcp.judge_line import JudgeLineConfig
-from voice_inquiry_mcp.judge_realtime import evaluate_stock_gate
+from voice_inquiry_mcp.judge_realtime import evaluate_stock_answer
 from voice_inquiry_mcp.models import (
     CallResult,
     InquiryStatus,
@@ -332,33 +331,23 @@ def run_sandbox_call(
     )
     t_ms += int(allowed.wait_sec * 1000)
 
-    # Step 8: Anti-hallucination receipt from the scripted outcome + veto layer.
+    # Step 8: Thin structural receipt from the scripted tool answer.
     scripted_stock = {
-        "confirmed": ClassifierStock.CONFIRMED,
-        "denied": ClassifierStock.NOT_IN_STOCK,
-    }.get(outcome, ClassifierStock.UNCERTAIN)
-    scripted_hold = (
-        ClassifierHold.NOT_ASKED
-        if scripted_stock != ClassifierStock.UNCERTAIN
-        else ClassifierHold.UNCLEAR
-    )
-    scripted_verdict = ClassifierOutput(
+        "confirmed": "confirmed",
+        "denied": "not_in_stock",
+    }.get(outcome, "uncertain")
+    gate_outcome = evaluate_stock_answer(
+        transcript,
         stock=scripted_stock,
-        hold=scripted_hold,
+        hold="not_asked",
         evidence_quote=callee_reply,
         reason="scripted sandbox outcome",
-    )
-    gate_outcome = evaluate_stock_gate(
-        transcript,
-        classifier=scripted_verdict,
-        tool_status=None,
         config=JudgeLineConfig(
             live_mode=not dry_run,
             item=item,
             store_name=target_name,
         ),
         caller_lang=caller_lang,
-        allow_reask=False,
         allow_hold_question=False,
     )
     extracted = extraction_from_gate_outcome(

@@ -1,4 +1,4 @@
-"""Redaction helpers shared by logs and the stock classifier."""
+"""Redaction helpers shared by logs and judge-line events."""
 
 from __future__ import annotations
 

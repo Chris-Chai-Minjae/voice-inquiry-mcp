@@ -149,7 +149,7 @@ RFC 4733 DTMF digits, and open the **Web / JSON Proof Receipt** link.
 | SIP diagnostics | `SIP 480` on `0120` from US origination yields actionable fallback hint |
 | 3-state `EtiquetteGate` | Blocks `end_call`/SIP `BYE` until `last_agent_turn` farewell completes playback (+ `1.0s` wait); `remote_hangup=True` bypasses gracefully |
 | Language packs | Verified: `en-US`, `ko-KR`, `ja-JP`; others fall back to `default` (`experimental`) |
-| Anti-hallucination gate | LLM second opinion + rule veto; ambiguous replies resolve to `uncertain` (never `confirmed`) |
+| Anti-hallucination check | Realtime model records one `record_stock_answer` tool call; code checks only schema and clerk-turn evidence, and ambiguous or missing answers resolve to `uncertain` (never `confirmed`) |
 
 ## Twilio Elastic SIP + LiveKit Integration
 
