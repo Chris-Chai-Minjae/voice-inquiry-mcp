@@ -54,6 +54,12 @@ from voice_inquiry_mcp.personas import load_persona
 from voice_inquiry_mcp.safety import DEFAULT_MAX_DURATION_SEC, PreDialGuard
 from voice_inquiry_mcp.whisper import WhisperManager
 
+try:
+    from livekit.agents import RunContext  # type: ignore  # noqa: F401
+except Exception:
+    RunContext = Any  # type: ignore  # noqa: F401
+
+
 logger = logging.getLogger("voice-inquiry-mcp.livekit-agent")
 
 DEFAULT_AGENT_NAME = "voice-inquiry-mcp"

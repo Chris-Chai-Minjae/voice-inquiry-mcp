@@ -54,6 +54,12 @@ from voice_inquiry_mcp.models import InquiryStatus, SafetyCheckResult
 from voice_inquiry_mcp.redaction import redact_numbers
 from voice_inquiry_mcp.safety import PreDialGuard
 
+try:
+    from livekit.agents import RunContext  # type: ignore  # noqa: F401
+except Exception:
+    RunContext = Any  # type: ignore  # noqa: F401
+
+
 logger = logging.getLogger("voice-inquiry-mcp.judge-voice")
 
 
