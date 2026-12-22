@@ -649,6 +649,7 @@ class RealtimeAnswerGate:
         self.summary_spoken: bool = False
         self.finished: bool = False
         self.end_reason: str = ""
+        self.pending_finish_reason: str | None = None
 
     def record_callee_turn(self, text: str, *, language: str | None = None) -> None:
         clean = (text or "").strip()
@@ -706,11 +707,14 @@ class RealtimeAnswerGate:
     ) -> dict[str, Any]:
         """Allow hang-up only after the recorded closing summary played."""
         if not self.summary_spoken and not near_cap:
+            self.pending_finish_reason = reason or "completed"
             return {
                 "ok": False,
                 "error": "summary_not_spoken",
                 "summary_spoken": False,
+                "pending_after_summary": True,
             }
+        self.pending_finish_reason = None
         self.mark_finished(reason or "completed")
         return {
             "ok": True,
@@ -718,8 +722,13 @@ class RealtimeAnswerGate:
             "near_cap": near_cap,
         }
 
-    def mark_summary_spoken(self) -> None:
+    def mark_summary_spoken(self) -> str | None:
         self.summary_spoken = True
+        pending_reason = self.pending_finish_reason
+        if pending_reason is not None:
+            self.pending_finish_reason = None
+            self.mark_finished(pending_reason)
+        return pending_reason
 
     def mark_finished(self, reason: str = "completed") -> None:
         self.finished = True

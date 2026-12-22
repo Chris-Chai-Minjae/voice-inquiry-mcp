@@ -1013,10 +1013,11 @@ async def run_outbound_realtime_session(
             return
         decision = gate.final_decision
         summary = decision.summary_text if decision else None
+        pending_finish: str | None = None
         if summary and summary_matches_text(summary, clean):
             verbatim = normalize_evidence(summary) == normalize_evidence(clean)
             if not gate.summary_spoken:
-                gate.mark_summary_spoken()
+                pending_finish = gate.mark_summary_spoken()
                 logger.info(
                     "outbound summary_spoken",
                     extra={
@@ -1043,6 +1044,20 @@ async def run_outbound_realtime_session(
             playback_completed=True,
             timestamp_ms=int((loop.time() - started_at) * 1000),
         )
+        if pending_finish is not None:
+            logger.info(
+                "outbound finish_call",
+                extra={
+                    "outbound_event": "finish_call",
+                    "ok": True,
+                    "reason": pending_finish,
+                    "near_cap": False,
+                    "summary_spoken": gate.summary_spoken,
+                    "error": None,
+                    "after_summary": True,
+                },
+            )
+            finish_event.set()
 
     def _on_user_transcribed(ev: Any) -> None:
         if not bool(getattr(ev, "is_final", True)):

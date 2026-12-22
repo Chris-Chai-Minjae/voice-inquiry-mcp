@@ -470,6 +470,41 @@ def test_realtime_answer_gate_tracks_latest_answer_summary_and_finish():
     assert gate2.summary_spoken is False
 
 
+def test_early_finish_request_completes_after_summary_spoken():
+    gate = RealtimeAnswerGate(
+        JudgeLineConfig(live_mode=True, item="Trail Shoes"),
+        caller_lang="en-US",
+    )
+    gate.record_callee_turn("Yes, we have it in stock.", language="en-US")
+    gate.record_answer("confirmed", "not_asked", "Yes, we have it in stock.", "ok")
+
+    early = gate.request_finish("completed")
+    assert early["ok"] is False
+    assert early["error"] == "summary_not_spoken"
+    assert early["pending_after_summary"] is True
+    assert gate.pending_finish_reason == "completed"
+    assert gate.finished is False
+
+    finished_reason = gate.mark_summary_spoken()
+    assert finished_reason == "completed"
+    assert gate.finished is True
+    assert gate.end_reason == "completed"
+    assert gate.pending_finish_reason is None
+    assert gate.request_finish("completed")["ok"] is True
+
+    near_cap = RealtimeAnswerGate(
+        JudgeLineConfig(live_mode=True, item="Trail Shoes"),
+        caller_lang="en-US",
+    )
+    near_cap.record_callee_turn("Yes.", language="en-US")
+    near_cap.record_answer("confirmed", "agreed", "Yes.", "ok")
+    assert near_cap.request_finish("completed")["ok"] is False
+    assert near_cap.pending_finish_reason == "completed"
+    assert near_cap.request_finish("completed", near_cap=True)["ok"] is True
+    assert near_cap.pending_finish_reason is None
+    assert near_cap.mark_summary_spoken() is None
+
+
 def test_realtime_answer_gate_without_tool_call_is_uncertain():
     gate = RealtimeAnswerGate(JudgeLineConfig(live_mode=True), caller_lang="en-US")
     gate.record_callee_turn("Hello?", language="en-US")
