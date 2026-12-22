@@ -55,7 +55,7 @@ Record stock "confirmed" when the clerk plainly says this store has the item now
 
 Record hold "agreed" if the clerk agrees to hold one for {hold}, "declined" if they say they cannot or do not hold items, "not_asked" if the hold question has not been answered, and "unclear" if it is ambiguous. A hold decline does not change a confirmed stock answer; a conditional, doubtful, retracting or questioning hold answer makes the stock answer uncertain.
 
-Once the clerk has answered, call record_stock_answer with stock ("confirmed", "not_in_stock" or "uncertain"), hold ("agreed", "declined", "not_asked" or "unclear"), evidence_quote (the clerk's exact words from one of their turns, never your own words or the IVR) and reason (short). Call it again after a correction, retraction or the hold answer. If it tells you to ask the hold question, ask it once more and then call record_stock_answer again. When it returns a closing summary, say that closing summary directly and exactly, with no filler such as "let me wrap this up", then say a short goodbye and call finish_call. Never call finish_call before the closing summary is spoken."""
+Once the clerk has answered, call record_stock_answer with stock ("confirmed", "not_in_stock" or "uncertain"), hold ("agreed", "declined", "not_asked" or "unclear"), evidence_quote (the clerk's exact words from one of their turns, never your own words or the IVR) and reason (short). Call it again after a correction, retraction or the hold answer. After record_stock_answer returns, speak only the text in its `say` field, with nothing before it. If `say` is a hold question, say it once, wait for the clerk's answer, then call record_stock_answer again. Otherwise call finish_call after saying `say`, and never call finish_call before it."""
 
 
 REALTIME_INSTRUCTIONS = (
@@ -114,7 +114,7 @@ RECORD_STOCK_ANSWER_TOOL: dict[str, Any] = {
     "name": "record_stock_answer",
     "description": (
         "Record the clerk's stock and hold answer together with the clerk's "
-        "exact words as evidence. Returns the closing summary to say."
+        "exact words as evidence. Returns the result status and the exact line to say."
     ),
     "parameters": {
         "type": "object",
@@ -142,7 +142,7 @@ RECORD_STOCK_ANSWER_TOOL: dict[str, Any] = {
 FINISH_CALL_TOOL: dict[str, Any] = {
     "name": "finish_call",
     "description": (
-        "End the call after saying the closing summary directly and a short goodbye."
+        "End the call."
     ),
     "parameters": {
         "type": "object",
@@ -401,6 +401,7 @@ class StockAnswerDecision:
     summary_lang: str
     needs_hold_question: bool
     ask_hold_text: str | None
+    farewell_text: str
     transcript_turns: int
     stale_transcript: bool = False
 
@@ -408,57 +409,26 @@ class StockAnswerDecision:
     def status_label(self) -> str:
         return _STATUS_TO_STOCK_LABEL[self.final_status]
 
+    @property
+    def say_text(self) -> str:
+        if self.needs_hold_question:
+            return self.ask_hold_text or ""
+        return " ".join(
+            part for part in (self.summary_text, self.farewell_text) if part
+        )
+
     def tool_response(self) -> dict[str, Any]:
         return {
-            "ok": True,
-            "recorded": {
-                "stock": self.stock,
-                "hold": self.hold_label,
-                "final_status": self.final_status.value,
-            },
-            "tool_stock": self.stock,
-            "tool_hold": self.hold_label,
-            "final_status": self.final_status.value,
-            "hold": self.hold,
-            "gate_reason": self.gate_reason,
-            "schema_valid": self.schema_valid,
-            "evidence_match": self.evidence_match,
-            "evidence_quote": self.evidence_quote,
-            "reason": self.reason,
-            "needs_hold_question": self.needs_hold_question,
-            "ask_hold": self.ask_hold_text,
-            "closing_summary": self.summary_text if not self.needs_hold_question else None,
-            "summary_text": self.summary_text,
-            "summary_lang": self.summary_lang,
-            "transcript_turns": self.transcript_turns,
-            "stale_transcript": self.stale_transcript,
-            "next_action": (
-                "ask_hold_question"
+            "status": (
+                "hold_question"
                 if self.needs_hold_question
-                else "say_closing_summary"
+                else self.final_status.value
             ),
+            "say": self.say_text,
         }
 
     def to_json(self) -> str:
         return json.dumps(self.tool_response(), ensure_ascii=False)
-
-    def tool_message(self) -> str:
-        if self.needs_hold_question:
-            return (
-                f"Recorded stock={self.stock}, hold={self.hold_label}. "
-                "Next: ask the clerk the hold question once more: "
-                f"\"{self.ask_hold_text}\" "
-                "Then wait for the clerk's answer and call record_stock_answer again with "
-                f"stock={self.stock}, hold=agreed, declined, or unclear, the clerk's exact "
-                "words as evidence_quote, and reason."
-            )
-        summary = self.summary_text or ""
-        return (
-            f"Recorded stock={self.stock}, hold={self.hold_label}, "
-            f"final_status={self.final_status.value}, gate_reason={self.gate_reason}. "
-            f"Next: say this closing summary directly now, with no filler: \"{summary}\" "
-            "Then say a short goodbye in the clerk's language and call finish_call."
-        )
 
 
 def evaluate_stock_answer(
@@ -594,6 +564,7 @@ def evaluate_stock_answer(
         summary_lang=script.lang,
         needs_hold_question=needs_hold_question,
         ask_hold_text=ask_hold_text,
+        farewell_text=script.farewell,
         transcript_turns=len(turns),
         stale_transcript=stale_transcript,
     )

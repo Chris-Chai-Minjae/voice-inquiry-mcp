@@ -503,7 +503,7 @@ async def _run_loopback_inquiry(
             evidence_quote: str,
             reason: str,
         ) -> str:
-            """Record the clerk's stock and hold answer for the app's thin checks."""
+            """Record the clerk's stock and hold answer. Returns the result and the exact line to say."""
             stale = not await await_transcript_sync(
                 pending=_pending_turns,
                 pending_event=transcript_pending_event,
@@ -536,7 +536,7 @@ async def _run_loopback_inquiry(
                     "evidence_quote": redact_numbers(evidence_quote, max_chars=1200),
                 },
             )
-            return decision.tool_message()
+            return decision.to_json()
 
         @function_tool
         async def finish_call(
@@ -544,7 +544,7 @@ async def _run_loopback_inquiry(
             context: RunContext,
             reason: str = "completed",
         ) -> str:
-            """End the call after saying the recorded closing summary and a goodbye."""
+            """End the call."""
             from livekit.agents import StopResponse
 
             wait_fn = getattr(context, "wait_for_playout", None)
@@ -790,6 +790,8 @@ async def _run_realtime_judge(
         caller_hash,
         live_mode=config.live_mode,
         max_call_seconds=config.max_call_seconds,
+        per_caller_daily_limit=guard.per_caller_daily_limit,
+        global_daily_limit=guard.global_daily_limit,
         model=settings.model,
         voice=settings.voice,
         speed=settings.speed,
@@ -1022,7 +1024,7 @@ async def _run_realtime_judge(
             evidence_quote: str,
             reason: str,
         ) -> str:
-            """Record the clerk's stock and hold answer for the app's thin checks."""
+            """Record the clerk's stock and hold answer. Returns the result and the exact line to say."""
             _touch_activity()
             stale = not await await_transcript_sync(
                 pending=_pending_turns,
@@ -1067,7 +1069,7 @@ async def _run_realtime_judge(
                 closing_summary=decision.summary_text,
                 transcript_turns=decision.transcript_turns,
             )
-            return decision.tool_message()
+            return decision.to_json()
 
         @function_tool
         async def finish_call(
@@ -1075,7 +1077,7 @@ async def _run_realtime_judge(
             context: RunContext,
             reason: str = "completed",
         ) -> str:
-            """End the call after saying the recorded closing summary and a goodbye."""
+            """End the call."""
             from livekit.agents import StopResponse
 
             _touch_activity()

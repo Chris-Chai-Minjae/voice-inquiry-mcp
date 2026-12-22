@@ -1147,7 +1147,7 @@ async def run_outbound_realtime_session(
             evidence_quote: str,
             reason: str,
         ) -> str:
-            """Record the clerk's stock and hold answer for the app's thin checks."""
+            """Record the clerk's stock and hold answer. Returns the result and the exact line to say."""
             stale = not await await_transcript_sync(
                 pending=_pending_turns,
                 pending_event=transcript_pending_event,
@@ -1174,7 +1174,7 @@ async def run_outbound_realtime_session(
                     "evidence_quote": redact_numbers(evidence_quote, max_chars=1200),
                 },
             )
-            return decision.tool_message()
+            return decision.to_json()
 
         @function_tool
         async def finish_call(
@@ -1182,7 +1182,7 @@ async def run_outbound_realtime_session(
             context: RunContext,
             reason: str = "completed",
         ) -> str:
-            """End the call after saying the recorded closing summary and a goodbye."""
+            """End the call."""
             from livekit.agents import StopResponse
 
             wait_fn = getattr(context, "wait_for_playout", None)
