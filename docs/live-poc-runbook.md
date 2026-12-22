@@ -68,7 +68,7 @@ existing SIP trunk or placing unapproved PSTN calls.
    - `PreDialGuard` allows the allowlisted test number and blocks emergency/toll-free numbers.
    - `IvrNavigator` logs DTMF steps (`1 -> 2`).
    - `HoldDetector` suppresses inquiry speech during `[hold music]` and resumes on human greeting.
-   - `EtiquetteGate` blocks hangup until the farewell completes playback.
+   - The outbound realtime session says the closing summary and goodbye, calls `finish_call`, and deletes the room in its cleanup path (`_delete_room`).
 
 ## Step 4: Verify 1 Live Sandbox Call + 1 SMS Proof Receipt
 
@@ -92,10 +92,10 @@ existing SIP trunk or placing unapproved PSTN calls.
 Recommended timeline (target **~2:45**, leaving a 15 s buffer under the 3:00 cap):
 
 1. **0:00–0:20** — Hook & title card: common voice-AI failures vs `voice-inquiry-mcp`.
-2. **0:20–0:45** — Architecture: deterministic guards (`PreDialGuard` → `IvrNavigator` → `HoldDetector` → `WhisperManager` → `EtiquetteGate` → `Extractor`), LiveKit Cloud pinned `agent_name` workers, optional Android local-SIM bridge.
-3. **0:45–0:57** — **PSTN Dial-In Segment (planned, pending Twilio activation)**: use the masked PSTN loopback clip once the Twilio origination and loopback verification pass; the clip stays outside the repo and no loopback recording exists yet.
-4. **0:57–1:48** — Live Operator Console + **real LiveKit Cloud WebRTC call audio** (`en-US` confirmed): 2-stage ARS (`1 -> 2` RFC 4733 DTMF), hold music suppression + auto-resume, private Live Whisper (`queued -> injected -> consumed`, zero verbatim leak), 3-state `EtiquetteGate` farewell verification.
-5. **1:48–2:15** — Anti-hallucination receipt & A2P 10DLC design: `ko-KR` `uncertain` Web/JSON Proof Receipt (`/api/calls/{id}/receipt`), `personal` vs `business` confidentiality redaction, optional SMS note.
+2. **0:20–0:45** — Architecture: tested checks (`PreDialGuard` → `IvrNavigator` → `HoldDetector` → `WhisperManager` → realtime model with `record_stock_answer`), LiveKit Cloud pinned `agent_name` workers, optional Android local-SIM bridge.
+3. **0:45–0:57** — **Outbound PSTN loopback clip (planned, blocked by Twilio 32203)**: use the masked loopback clip once outbound Twilio calls to US numbers work; the clip stays outside the repo and no loopback recording exists yet.
+4. **0:57–1:48** — Live Operator Console + **real LiveKit Cloud WebRTC call audio** (`en-US` confirmed): 2-stage ARS (`1 -> 2` RFC 4733 DTMF), hold music suppression + auto-resume, private Live Whisper (`queued -> injected -> consumed`, zero verbatim leak), realtime judge closing summary and goodbye.
+5. **1:48–2:15** — Realtime stock answer & A2P 10DLC design: `ko-KR` `uncertain` Web/JSON Proof Receipt (`/api/calls/{id}/receipt`), `personal` vs `business` confidentiality redaction, optional SMS note.
 6. **2:15–2:45** — Safety guards (`911`/`0120`/`060` hard-block, `180s` cap, `10 calls/hr`, `dry_run=True` default), `pytest -v` green output, MIT end card & `<JUDGE_TEST_NUMBER>`.
 
 ## LiveKit Cloud Room-to-Room Verification (Pre-PSTN Baseline)
@@ -120,7 +120,7 @@ Before attaching Twilio credentials, verify `voice-inquiry-mcp` and
 4. Delete the temporary room after each run so no idle rooms remain.
 
 >
-> **Current PSTN status:** see **Judge Phone Line (Ready to Activate — PSTN Unverified)** below. The Twilio origination is not set yet and loopback attempts return SIP 403; do not change `japan-store-caller` or claim the phone line works until verification passes.
+> **Current phone-network status:** inbound calls to the judge line work over the phone network; outbound calls through Twilio to US numbers, including the PSTN loopback test, remain blocked by Twilio error 32203. See **Judge Phone Line** below.
 
 ### Live Verification Note (`IvrNavigator`)
 
@@ -132,9 +132,9 @@ previously only matched `press <d> for <label>` and fell back to digit `0`.
 (`speak with product staff`) reliably.
 
 
-## Judge Phone Line (LiveKit Ready — PSTN Blocked by Twilio Compliance, Unverified)
+## Judge Phone Line (Inbound Phone-Network Calls Live; Outbound Twilio US Calls Blocked)
 
-> **Status: LIVEKIT SIDE READY; PSTN BLOCKED, UNVERIFIED.** The LiveKit Cloud agents, inbound trunk, and dispatch rule are created, and judge mode, mock store, routing, and caps pass over LiveKit Cloud WebRTC. The Twilio origination URI and loopback-only Call Recording are set, but PSTN loopback test calls are blocked by **Twilio error 32203 (Call blocked by Twilio, Phone number is blacklisted)** because the account lacks a US Business Profile for termination. No PSTN loopback recording exists yet, and the judge number is **not live for PSTN dial-in**. Do not describe the phone line as working over PSTN until the loopback and judge-mode PSTN tests pass.
+> **Status: INBOUND CALLS OVER THE PHONE NETWORK WORK; OUTBOUND TWILIO US CALLS BLOCKED.** On 2026-12-22 two inbound calls reached the judge line and in both the clerk side was spoken by another AI assistant. The first (14:57 KST) was wrongly turned into uncertain by the old quote check, which is now fixed (the quote match is only the `evidence_match` log field and does not decide the result). The second (20:36 KST, version `8ZZTrCHXMuz4`) ended correctly: stock confirmed, hold agreed, the result spoken, and the agent ended the call. The LiveKit Cloud agents, inbound trunk, and dispatch rule are created, and judge mode, mock store, routing and caps pass over LiveKit Cloud WebRTC. The judge line opens in English and follows the caller's language; there is no key menu. The Twilio origination URI and loopback-only Call Recording are set, but outbound calls through Twilio to US numbers, including the PSTN loopback test, are blocked by **Twilio error 32203 (Call blocked by Twilio, Phone number is blacklisted)** because the account lacks a US Business Profile for termination. No PSTN loopback recording exists yet; do not claim outbound calls work.
 
 Real phone numbers, trunk/dispatch/agent IDs, and the project SIP URI are kept out of this public repo. Use the placeholders below, and print the real identifiers only to the local terminal with `scripts/setup_judge_line.py`.
 
@@ -179,7 +179,7 @@ Steps on the Twilio side, in order:
 
 1. Origination URI `sip:<LIVEKIT_SIP_URI>;transport=tls` is set on `voice-inquiry-hackathon` (priority 1, weight 1, enabled). `japan-store-caller` and `<OUTBOUND_CALLER_NUMBER>` are unchanged.
 2. `Record from ringing` (single channel) is enabled on `voice-inquiry-hackathon` only for the loopback capture; turn Call Recording off after the capture and before judging.
-3. **PSTN blocker (muse 706):** Twilio Call Logs/Debugger show **error 32203, "Call blocked by Twilio, Phone number is blacklisted"** for `<OUTBOUND_CALLER_NUMBER>` → `<JUDGE_TEST_NUMBER>`. US Geo Permission is enabled; Caller ID, Termination URI, and Credential are normal. muse reports the cause as the Primary profile being Individual with no Business Profile, missing the US termination requirement introduced after October 2025 (trunk warning: Missing Business Profile). The loopback is not explicitly blocked.
+3. **PSTN blocker (muse 706):** Twilio Call Logs/Debugger show **error 32203, "Call blocked by Twilio, Phone number is blacklisted"** for `<OUTBOUND_CALLER_NUMBER>` → `<JUDGE_TEST_NUMBER>`. US Geo Permission is enabled; Caller ID, Termination URI, and Credential are normal. muse reports the cause as the Primary profile being Individual with no Business Profile, missing the US termination requirement introduced after October 2025 (trunk warning: Missing Business Profile). The same restriction blocks outbound calls through Twilio to US numbers.
 4. Next action: register and get approval for a Twilio Trust Hub Business Profile, then retry the loopback within budget; if that is not available in time, use an internal routing test as the fallback. Do not retry the PSTN loopback until this is resolved.
 
 ### LiveKit Cloud SIP side (created, ready)
@@ -213,7 +213,7 @@ Dispatch rules cannot filter on caller ID, so both deployed agents receive the i
 
 ### Judge mode (`voice-inquiry-mcp`)
 
-Once PSTN activation is verified, the judge flow is:
+The judge flow for inbound calls over the phone network is:
 
 1. The app checks the ledger salt before authorizing caps; if it is missing it logs `guard_denied` and hangs the room up (`delete_room`). Otherwise it checks caps/auth and the ledger before starting the realtime model. On a blocked call it uses the short unavailable message and disconnects.
 2. The realtime model (`openai/gpt-realtime-2.1`, voice `marin`, speed `1.08`, minimal reasoning, near-field noise reduction, `ServerVad` threshold `0.55`/prefix `260 ms`/silence `250 ms`, barge-in, `gpt-4o-mini-transcribe` input transcription with auto-detected language) carries the conversation with its own voice: it speaks the AI-assistant disclosure and opening stock+hold question, follow-ups, the localized hold question, the closing summary and the goodbye. Input audio is held detached until the opening reply finishes. There is no code-built TTS path, no audio-output drop, and no TTS/transcription whitelist.
@@ -241,7 +241,7 @@ Enforced in code:
 
 A caller over a cap hears a short blocked message ("Sorry, the judge line is unavailable right now. Thank you for calling. Goodbye.") and is disconnected. With one live replica, the file ledger gives process-wide caps across jobs; if the deployment autoscales to more than one instance, a cross-instance store is the remaining hardening item (the cap check itself is shared across job processes on each instance).
 
-### PSTN loopback test (planned, not yet verified)
+### Outbound PSTN loopback test (blocked by Twilio error 32203)
 
 1. Once Twilio origination and temporary recording are applied, create a test room and dispatch `voice-inquiry-mcp` with metadata `{"mode":"loopback","target_number":"<JUDGE_TEST_NUMBER>"}`. This is an API-triggered dispatch, not an inbound call.
 2. The inquiry agent first passes `PreDialGuard` with allowlist `<JUDGE_TEST_NUMBER>` only, then creates a SIP participant through the existing `japan-store-caller` outbound trunk (`<LIVEKIT_OUTBOUND_TRUNK_ID>`) into `<JUDGE_TEST_NUMBER>`, with `max_call_duration=300 s` and `ringing_timeout=30 s`.
@@ -249,7 +249,7 @@ A caller over a cap hears a short blocked message ("Sorry, the judge line is una
 4. Over the real phone audio: the mock store plays its 2-stage ARS; the inquiry agent hears the prompts, sends RFC 4733 DTMF `1` then `2`, suppresses speech during hold music, waits for the human greeting, asks its combined stock + hold question, hears the mock store's `confirmed` answer, hears the realtime model's closing summary and goodbye, and ends the call through `finish_call`.
 5. Turn Call Recording off after the capture; the demo clip uses the masked number only.
 
-Current blocker: Twilio returns **32203 Call blocked by Twilio, Phone number is blacklisted**; origination and recording are set, but the account needs a Trust Hub US Business Profile before PSTN termination works. No PSTN recording exists yet.
+Outbound loopback blocker: Twilio returns **32203 Call blocked by Twilio, Phone number is blacklisted**; origination and recording are set, but the account needs a Trust Hub US Business Profile before outbound calls through Twilio to US numbers work. No PSTN recording exists yet.
 
 ### Verification record
 
@@ -264,9 +264,9 @@ Current blocker: Twilio returns **32203 Call blocked by Twilio, Phone number is 
 | Realtime judge WebRTC on `8ZZTrCHXMuz4` (two calls, no number dialed) | Call 1 ("Yes, we have it." then "Sure, we can hold one"): recorded confirmed / hold agreed; early `finish_call` refused at 11:21:04.669Z, summary logged and automatic `finish_call` completed at 11:21:11.191Z (6.52 s later, 0.0001 s after summary transcript), `final_result` `end_reason=completed`; room closed 13.02 s after the last clerk turn. Call 2 ("Yes, we have it." then "We don't hold items."): recorded confirmed / hold declined; early `finish_call` refused at 11:21:55.874Z, summary logged and automatic `finish_call` completed at 11:22:02.198Z (6.32 s later, 0.0001 s after), `end_reason=completed`; room closed 12.29 s after the last clerk turn |
 | Earlier realtime build `MrPNYQeNVQRL` (`cc33a36`) WebRTC (three calls, no number dialed) | Call 1 ("Yeah, for this test, yes, we have it in stock and ready for pickup today, you know?" then "Sure, we can hold one"): recorded confirmed / hold agreed, summary matched. Call 2 ("Yes, we have it." then "We don't hold items."): recorded confirmed / hold declined, summary matched. Call 3 ("No, we're sold out."): recorded denied (`evidence_match=false`, logged only), summary matched |
 | Mock store agent E2E over WebRTC | ARS `1 → 2`, hold prompt, human greeting, confirmed answer, farewell; transcript verified |
-| Per-caller daily cap E2E (same caller, 4 calls) | Calls 1–3 spoke the language menu; call 4 spoke the blocked message and disconnected |
-| PSTN loopback + recording | **Blocked, not verified** — Twilio error 32203 (missing US Business Profile); origination and loopback-only recording are set; no recording exists |
-| Real judge-mode PSTN calls | **Not run yet** — blocked by the same Twilio 32203 / Business Profile requirement |
+| Per-caller daily cap E2E (same caller, 4 calls) | Calls 1–3 connected; call 4 heard the blocked message and disconnected |
+| Outbound PSTN loopback + recording | **Blocked, not verified** — Twilio error 32203 (missing US Business Profile); origination and loopback-only recording are set; no recording exists |
+| Inbound judge-mode calls over the phone network (2026-12-22) | Two inbound calls reached the judge line and in both the clerk side was spoken by another AI assistant. The first (14:57 KST) was wrongly turned into uncertain by the old quote check, now fixed. The second (20:36 KST, version `8ZZTrCHXMuz4`) ended correctly: stock confirmed, hold agreed, the result spoken, and the agent ended the call |
 
 #### History (pre-realtime-model judge: classifier, veto and code-spoken speech)
 

@@ -19,8 +19,8 @@ Everything to upload to Devpost for the Twilio Voice AI Hackathon, Track 1.
 ## Slots to fill
 
 - **Judge test number.** Every file writes it as `<JUDGE_TEST_NUMBER>`. Put the real number only in Devpost's private judging field. Never commit it.
-- **Per-call and daily caps.** They appear in one place only: the Limits section of `site/judge-guide.html`, marked with a `FILL HERE` comment. After filling, regenerate `judge-guide.pdf`.
-- **Phone-network status.** The PSTN path and the judge line are marked as coming in `devpost.md`, `source/gallery-1-architecture.html`, `source/architecture.html`, `source/gallery-6-judge.html`, `site/index.html`, `site/judge-guide.html` and the README. Update them after a real PSTN call is verified.
+- **Per-call and daily caps.** The Limits section of `site/judge-guide.html` now states 5 minutes per call, 40 calls a day in total, and 3 calls a day per caller number from the code; regenerate `judge-guide.pdf` after any edit.
+- **Phone-network status.** Inbound calls over the phone network work: on 2026-12-22 two inbound calls reached the judge line, in both the clerk side was spoken by another AI assistant, the first (14:57 KST) was wrongly turned into uncertain by the old quote check (now fixed), and the second (20:36 KST, version `8ZZTrCHXMuz4`) ended correctly with stock confirmed, hold agreed, the result spoken and the agent ending the call. Outbound calls through Twilio to US numbers, including the loopback test, remain blocked by Twilio error 32203. The status is updated in `devpost.md`, `source/gallery-1-architecture.html`, `source/architecture.html`, `source/gallery-6-judge.html`, `site/index.html`, `site/judge-guide.html` and the README.
 - **Demo video.** `site/index.html` has a placeholder poster in the Demo section. Replace it with the video embed.
 
 ## Where the content comes from

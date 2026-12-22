@@ -152,7 +152,7 @@
       <!-- Demo video slot: replace this block with the video embed. -->
       <span class="video-soon">Demo video coming soon</span>
     </div>
-    <p class="video-cap">The demo uses calls recorded over LiveKit Cloud rooms. The phone-network segment is coming.</p>
+    <p class="video-cap">The demo uses calls recorded over LiveKit Cloud rooms. Inbound judge-line calls over the phone network work; outbound calls through Twilio to US numbers remain blocked (error 32203).</p>
   </section>
 
   <section class="block" id="how" aria-labelledby="how-h">
@@ -182,20 +182,20 @@
   </section>
 
   <section class="block" id="judges" aria-labelledby="judges-h">
-    <p class="kicker">For judges <span class="status soon" style="margin-left:8px">Line opens soon</span></p>
+    <p class="kicker">For judges <span class="status ok" style="margin-left:8px">Line live</span></p>
     <h2 id="judges-h">Test it in 60 seconds</h2>
-    <p class="lede">Dial in and play the store clerk. The AI plays the customer, asks about an item, and reads its result back at the end.</p>
+    <p class="lede">Dial in and play the store clerk. Inbound calls over the phone network work. The AI plays the customer, asks about an item, and reads its result back at the end.</p>
     <div class="judge">
       <div><span class="n">1</span><b>Call the test line</b><p><span class="placeholder">&lt;JUDGE_TEST_NUMBER&gt;</span> from any phone.</p></div>
-      <div><span class="n">2</span><b>Pick a language</b><ul class="menu"><li><span class="key">1</span>English</li><li><span class="key">2</span>한국어</li><li><span class="key">3</span>日本語</li></ul></div>
-      <div><span class="n">3</span><b>Answer as the clerk</b><p>The AI asks whether an item is in stock. Reply the way a real clerk would.</p></div>
+      <div><span class="n">2</span><b>Start talking</b><p>It opens in English and follows your language: English, Korean or Japanese. There is no key menu.</p></div>
+      <div><span class="n">3</span><b>Answer as the clerk</b><p>The AI asks whether the item is in stock and can be held for two hours. Reply the way a real clerk would.</p></div>
     </div>
     <div class="tries">
-      <div><b>Hedge</b><span class="q">“Maybe next week, I’m not sure.”</span><p>It should report uncertain, with your words.</p></div>
-      <div><b>Put it on hold</b><span class="q">“Please hold.”</span><p>It goes quiet and waits for you.</p></div>
-      <div><b>Say goodbye early</b><span class="q">“Thanks, bye.”</span><p>It finishes its own thank-you first.</p></div>
+      <div><b>Hedge</b><span class="q">“Maybe next week, I’m not sure.”</span><p>The model is instructed to record uncertain with your exact words.</p></div>
+      <div><b>Say yes</b><span class="q">“Yes, we have it in stock.”</span><p>The model is instructed to record confirmed and ask about holding one for two hours.</p></div>
+      <div><b>Say sold out</b><span class="q">“Sorry, we’re sold out.”</span><p>The model is instructed to record not in stock and say the denied summary.</p></div>
     </div>
-    <div class="judge-foot"><span>Calls are capped per call and per day.</span><a href="judge-guide.html">Full guide, limits and a printable page</a></div>
+    <div class="judge-foot"><span>Inbound calls over the phone network work; outbound calls through Twilio to US numbers are blocked (error 32203). 5 min per call · 40 calls a day total · 3 calls a day per caller.</span><a href="judge-guide.html">Full guide, limits and a printable page</a></div>
   </section>
 
   <section class="block" id="safety" aria-labelledby="safety-h">
