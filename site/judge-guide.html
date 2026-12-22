@@ -47,7 +47,7 @@
   }
 
   /* One printed US Letter page. */
-  @page { size: Letter; margin: 0.45in 0.55in 0.4in; }
+  @page { size: Letter; margin: 0.4in 0.55in 0.3in; }
   @media print {
     :root { color-scheme: light; }
     body { background: #fff; font-size: 12px; }
@@ -68,10 +68,10 @@
     .two { gap: 28px; }
     .two h2 { margin-top: 18px; }
     .two ul { font-size: 12.5px; gap: 4px; }
-    .offline { margin-top: 16px; padding: 10px 14px; border-color: #d6dae1; }
+    .offline { margin-top: 12px; padding: 10px 14px; border-color: #d6dae1; }
     .offline p { font-size: 12.5px; }
     .offline pre { font-size: 10.5px; margin-top: 6px; }
-    .foot { margin-top: 10px; font-size: 11px; }
+    .foot { margin-top: 6px; font-size: 11px; }
     .key { background: #fff; }
   }
 </style>
@@ -94,8 +94,8 @@
   <h2>What to try</h2>
   <div class="tries">
     <div class="try"><b>Hedge</b><span class="say"><small>Say</small>“Maybe next week, I’m not sure.”</span><span class="expect"><small>Expect</small>You should hear that the answer is uncertain.</span></div>
-    <div class="try"><b>Say yes</b><span class="say"><small>Say</small>“Yes, we have it in stock.”</span><span class="expect"><small>Expect</small>You should hear that it is confirmed, then a question about holding one for two hours.</span></div>
-    <div class="try"><b>Say sold out</b><span class="say"><small>Say</small>“Sorry, we’re sold out.”</span><span class="expect"><small>Expect</small>You should hear that it is not in stock, then a short summary and goodbye.</span></div>
+    <div class="try"><b>Say yes</b><span class="say"><small>Say</small>“Yes, we have it in stock.”</span><span class="expect"><small>Expect</small>The AI should ask if you can hold one for two hours, then read back that it is in stock.</span></div>
+    <div class="try"><b>Say sold out</b><span class="say"><small>Say</small>“Sorry, we’re sold out.”</span><span class="expect"><small>Expect</small>The AI should read back that it is not in stock, then say goodbye.</span></div>
   </div>
 
   <div class="two">

@@ -27,8 +27,8 @@ Open `http://127.0.0.1:8765` and run a sandbox call. Nothing dials out.
 
 ## For judges
 
-Twilio Voice AI Hackathon, Track 1. Dial `<JUDGE_TEST_NUMBER>` (listed in the
-Devpost submission) and play the store clerk. The line opens in English and
+Twilio Voice AI Hackathon, Track 1. Dial the number in the judging instructions
+on Devpost and play the store clerk. The line opens in English and
 follows the clerk's language; there is no key menu. The AI plays the customer and
 reads its result back in one sentence. Inbound calls over the phone network work.
 Outbound calls through Twilio to US numbers are still blocked by the account
@@ -196,8 +196,8 @@ python3 scripts/build_demo_video.py --pstn-clip /path/to/pstn-loopback.mp4 --out
   `keyframe_v2_03_pstn.png`, `keyframe_v2_04_console_live_call.png`,
   `keyframe_v2_05_receipt_and_safety.png`, `keyframe_v2_06_judge_line.png`.
 - Captions render in a reserved bottom safe zone below the footer and below the
-  console Proof Receipt panel. The judge line stays masked as
-  `<JUDGE_TEST_NUMBER>`.
+  console Proof Receipt panel. The judge line stays masked; the caption points
+  to the judging instructions on Devpost.
 
 ## License
 
