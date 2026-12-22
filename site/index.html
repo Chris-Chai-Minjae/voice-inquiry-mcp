@@ -55,6 +55,7 @@
   .video-link:hover .video-play { transform: translate(-50%, -50%) scale(1.05); }
   .video-play svg { width: 30px; height: 30px; margin-left: 4px; }
   .video-cap { margin: 12px 0 0; font-size: 14px; color: var(--ink-2); }
+  .video-cap + .video-cap { margin-top: 4px; }
   .video-links { margin: 8px 0 0; font-size: 14px; }
   .video-links a { color: var(--accent-ink); text-underline-offset: 3px; }
 
@@ -157,14 +158,15 @@
 
   <section class="block" id="demo" aria-labelledby="demo-h">
     <p class="kicker">Demo</p>
-    <h2 id="demo-h">A full call in under three minutes</h2>
+    <h2 id="demo-h">A real phone call, in about two minutes</h2>
     <div class="video">
       <a class="video-link" href="https://www.youtube.com/watch?v=i6iYBPQjk5Q" title="Watch the voice-inquiry-mcp demo video on YouTube" target="_blank" rel="noopener noreferrer">
-        <img src="assets/demo-poster.jpg" width="1280" height="720" alt="Demo video frame: a real phone call on the judge line with live captions, the agent event log and the confirmed result line for Trail Shoes in stock with a two-hour hold.">
+        <img src="assets/demo-poster.jpg" width="1280" height="720" alt="Demo video frame: a real phone call on the judge line with captions, the agent event log and the confirmed result line for Trail Shoes in stock with a two-hour hold.">
         <span class="video-play" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg></span>
       </a>
     </div>
     <p class="video-cap">The call is a real phone call. Another AI assistant called the judge line and played the store clerk. The excerpt is trimmed.</p>
+    <p class="video-cap">Inbound calls to the judge line work over the phone network. Outbound calls through Twilio to US numbers are blocked on our account (error 32203) until it has a business profile.</p>
     <p class="video-links"><a href="https://www.youtube.com/watch?v=i6iYBPQjk5Q">Watch the demo on YouTube (2:13)</a></p>
   </section>
 
