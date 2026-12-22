@@ -81,29 +81,29 @@
   <div class="top"><a class="name" href="./">voice-inquiry-mcp</a><span>Judge guide · Twilio Voice AI Hackathon, Track 1</span></div>
 
   <h1>Test it in 60 seconds</h1>
-  <p class="lead">Dial in and play the store clerk. Inbound calls over the phone network work; outbound calls through Twilio to US numbers are still blocked (error 32203). The AI plays the customer and asks about an item. Answer the way a real clerk would.</p>
-  <div class="line"><span class="status ok">Line live</span><span>Test line: <span class="placeholder num">&lt;JUDGE_TEST_NUMBER&gt;</span>, listed in the Devpost submission</span></div>
+  <p class="lead">Dial in and play the store clerk. Inbound calls over the phone network work. The AI plays the customer and asks about an item. Answer the way a real clerk would.</p>
+  <div class="line"><span class="status ok">Line live</span><span>Number: in the judging instructions on Devpost</span></div>
 
   <h2>Start</h2>
   <ol class="steps">
-    <li><span class="n">1</span><b>Call the test line</b><p><span class="placeholder num">&lt;JUDGE_TEST_NUMBER&gt;</span> from any phone.</p></li>
+    <li><span class="n">1</span><b>Call the test line</b><p>Number: in the judging instructions on Devpost. Call from any phone.</p></li>
     <li><span class="n">2</span><b>Start talking</b><p>It opens in English and follows your language: English, Korean or Japanese. There is no key menu.</p></li>
     <li><span class="n">3</span><b>Answer as the clerk</b><p>The AI asks whether the item is in stock and can be held for two hours. Reply the way a real clerk would.</p></li>
   </ol>
 
   <h2>What to try</h2>
   <div class="tries">
-    <div class="try"><b>Hedge</b><span class="say"><small>Say</small>“Maybe next week, I’m not sure.”</span><span class="expect"><small>Expect</small>The model is instructed to record uncertain with your exact words.</span></div>
-    <div class="try"><b>Say yes</b><span class="say"><small>Say</small>“Yes, we have it in stock.”</span><span class="expect"><small>Expect</small>The model is instructed to record confirmed and ask whether it can hold one for two hours.</span></div>
-    <div class="try"><b>Say sold out</b><span class="say"><small>Say</small>“Sorry, we’re sold out.”</span><span class="expect"><small>Expect</small>The model is instructed to record not in stock and say the denied summary.</span></div>
+    <div class="try"><b>Hedge</b><span class="say"><small>Say</small>“Maybe next week, I’m not sure.”</span><span class="expect"><small>Expect</small>You should hear that the answer is uncertain.</span></div>
+    <div class="try"><b>Say yes</b><span class="say"><small>Say</small>“Yes, we have it in stock.”</span><span class="expect"><small>Expect</small>You should hear that it is confirmed, then a question about holding one for two hours.</span></div>
+    <div class="try"><b>Say sold out</b><span class="say"><small>Say</small>“Sorry, we’re sold out.”</span><span class="expect"><small>Expect</small>You should hear that it is not in stock, then a short summary and goodbye.</span></div>
   </div>
 
   <div class="two">
     <section>
       <h2>What to look for</h2>
       <ul>
-        <li>The model is instructed to say the recorded closing summary directly; it should reflect the recorded result: confirmed, denied or uncertain.</li>
-        <li>The model is instructed to say a short goodbye before calling <code>finish_call</code>. If you hang up first, the call ends.</li>
+        <li>You should hear the closing summary in one sentence: confirmed, denied or uncertain.</li>
+        <li>You should hear a short goodbye before it hangs up. If you hang up first, the call ends.</li>
       </ul>
     </section>
     <section id="limits">

@@ -23,7 +23,7 @@ voice-inquiry-mcp is an MCP server. Any MCP client can give it a store, an item 
 - **Python 3.11 and Pydantic.** The server, the safety rules, the offline mock store and the operator console need no paid SDKs. The full test suite runs offline.
 - **MCP** over stdio and Streamable HTTP (`/mcp`).
 - **LiveKit Cloud Agents** for real-time audio. Two pinned workers share one project: `voice-inquiry-mcp`, the caller, and `voice-inquiry-sandbox-ivr`, a mock store with a two-level menu, hold music and a clerk.
-- **Twilio Elastic SIP Trunking** for the phone network. The trunk setup and the runbook are in the repo. Inbound calls to the judge line work over the phone network; outbound calls through Twilio to US numbers are still blocked by the account (error 32203).
+- **Twilio Elastic SIP Trunking** for the phone network. The trunk setup and the runbook are in the repo. Inbound calls to the judge line work over the phone network; outbound calls through Twilio to US numbers are blocked on our Twilio account (error 32203) until it has a business profile.
 - **A zero-build operator console**: HTML, CSS and JavaScript on the Python standard-library HTTP server.
 - **A Web/JSON receipt** as the main channel, because US A2P 10DLC rules limit SMS from new numbers. Twilio SMS stays optional.
 
@@ -60,7 +60,7 @@ python, pydantic, pytest, livekit, twilio, model-context-protocol, html, css, ja
 
 - **Repository (MIT):** https://github.com/Chris-Chai-Minjae/voice-inquiry-mcp
 - **Project page:** https://chris-chai-minjae.github.io/voice-inquiry-mcp/
-- **Judge line (live over the phone network):** dial `<JUDGE_TEST_NUMBER>` and play the store clerk. The line opens in English and follows the clerk's language; there is no key menu. The AI plays the customer, asks about an item and reads its result back in one sentence. Inbound calls over the phone network work: on 2026-12-22 two inbound calls reached the judge line and in both the clerk side was spoken by another AI assistant; the first (14:57 KST) was wrongly turned into uncertain by the old quote check, now fixed, and the second (20:36 KST, version `8ZZTrCHXMuz4`) ended correctly with stock confirmed, hold agreed, the result spoken and the agent ending the call. Outbound calls through Twilio to US numbers are still blocked by the account (error 32203). Guide: https://chris-chai-minjae.github.io/voice-inquiry-mcp/judge-guide.html (one-page PDF: `submission/judge-guide.pdf`).
+- **Judge line:** call the number in the judging instructions on Devpost and play the store clerk. The line opens in English and follows your language; 5 minutes per call and 3 calls a day per caller. Guide: https://chris-chai-minjae.github.io/voice-inquiry-mcp/judge-guide.html (one-page PDF: `submission/judge-guide.pdf`).
 - **Offline, no keys:**
 
 ```bash
