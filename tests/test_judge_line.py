@@ -42,8 +42,8 @@ def test_config_defaults_to_dry_run_and_clamps_caps(monkeypatch: pytest.MonkeyPa
     cfg = JudgeLineConfig.from_env()
     assert cfg.live_mode is False
     assert cfg.max_call_seconds == JUDGE_MAX_CALL_SECONDS == 300
-    assert cfg.per_caller_daily_limit == 3
-    assert cfg.global_daily_limit == 40
+    assert cfg.per_caller_daily_limit == 20
+    assert cfg.global_daily_limit == 200
     assert cfg.outbound_number == ""
     assert cfg.language_menu_timeout_sec == 3.0
 

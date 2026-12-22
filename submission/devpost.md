@@ -60,7 +60,7 @@ python, pydantic, pytest, livekit, twilio, model-context-protocol, html, css, ja
 
 - **Repository (MIT):** https://github.com/Chris-Chai-Minjae/voice-inquiry-mcp
 - **Project page:** https://chris-chai-minjae.github.io/voice-inquiry-mcp/
-- **Judge line:** call the number in the judging instructions on Devpost and play the store clerk. The line opens in English and follows your language; 5 minutes per call and 3 calls a day per caller. Guide: https://chris-chai-minjae.github.io/voice-inquiry-mcp/judge-guide.html (one-page PDF: `submission/judge-guide.pdf`).
+- **Judge line:** call the number in the judging instructions on Devpost and play the store clerk. The line opens in English and follows your language; 5 minutes per call, 200 calls a day in total and 20 calls a day per caller. Guide: https://chris-chai-minjae.github.io/voice-inquiry-mcp/judge-guide.html (one-page PDF: `submission/judge-guide.pdf`).
 - **Offline, no keys:**
 
 ```bash

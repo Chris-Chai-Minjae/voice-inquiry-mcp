@@ -537,7 +537,7 @@ def _tool_message_for_first_call(
         caller_lang=first_lang,
         allow_hold_question=True,
     )
-    return args, decision.tool_message()
+    return args, decision.to_json()
 
 
 async def _run_hold_case_once(worker: dict, case: dict, timeout: float) -> dict:
