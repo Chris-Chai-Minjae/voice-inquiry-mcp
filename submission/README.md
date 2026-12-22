@@ -21,7 +21,7 @@ Everything to upload to Devpost for the Twilio Voice AI Hackathon, Track 1.
 - **Judge test number.** Public pages and images say "Number: in the judging instructions on Devpost"; internal docs and scripts keep `<JUDGE_TEST_NUMBER>`. Put the real number only in Devpost's private judging field. Never commit it.
 - **Per-call and daily caps.** The Limits section of `site/judge-guide.html` now states 5 minutes per call, 200 calls a day in total, and 20 calls a day per caller number from the code; regenerate `judge-guide.pdf` after any edit.
 - **Phone-network status.** Inbound calls over the phone network work; outbound calls through Twilio to US numbers remain blocked by Twilio error 32203 until the account has a business profile. The call history and deployment details are in `docs/live-poc-runbook.md`. The status is updated in `devpost.md`, `source/gallery-1-architecture.html`, `source/architecture.html`, `source/gallery-6-judge.html`, `site/index.html`, `site/judge-guide.html` and the README.
-- **Demo video.** `site/index.html` has a placeholder poster in the Demo section. Replace it with the video embed.
+- **Demo video.** Public on YouTube at https://www.youtube.com/watch?v=i6iYBPQjk5Q. The Demo section of `site/index.html` shows a poster (`site/assets/demo-poster.jpg`, a frame from the final v3.2 demo video render) that links to the video, with a plain link below it. The video file stays outside the repo.
 
 ## Where the content comes from
 

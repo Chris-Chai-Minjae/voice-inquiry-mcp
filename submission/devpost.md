@@ -6,6 +6,8 @@
 
 Voice agents sound fine in a browser tab. On a real store line they hit "press 1" menus, talk over hold music, hang up in the middle of a goodbye, and hear "maybe next week" as "in stock." We wanted an agent you could hand an errand to: phone the store, ask the question, and bring back exactly what was said.
 
+It is for people who need an answer from a store but cannot easily make the call: they have no time for menus and hold music, or they do not share a language with the clerk.
+
 ## What it does
 
 voice-inquiry-mcp is an MCP server. Any MCP client can give it a store, an item and a question. It places the call and returns a receipt.
@@ -22,8 +24,8 @@ voice-inquiry-mcp is an MCP server. Any MCP client can give it a store, an item 
 
 - **Python 3.11 and Pydantic.** The server, the safety rules, the offline mock store and the operator console need no paid SDKs. The full test suite runs offline.
 - **MCP** over stdio and Streamable HTTP (`/mcp`).
-- **LiveKit Cloud Agents** for real-time audio. Two pinned workers share one project: `voice-inquiry-mcp`, the caller, and `voice-inquiry-sandbox-ivr`, a mock store with a two-level menu, hold music and a clerk.
-- **Twilio Elastic SIP Trunking** for the phone network. The trunk setup and the runbook are in the repo. Inbound calls to the judge line work over the phone network; outbound calls through Twilio to US numbers are blocked on our Twilio account (error 32203) until it has a business profile.
+- **Twilio Elastic SIP Trunking** carries the phone calls. A Twilio number receives the call and the trunk hands it to LiveKit Cloud over SIP. The trunk setup and the runbook are in the repo. Inbound calls to the judge line work over the phone network. Outbound calls to US numbers are blocked on our Twilio account (error 32203) until it has a business profile.
+- **LiveKit Cloud Agents with OpenAI `gpt-realtime-2.1`** for the conversation. The model listens, speaks and records the answer itself, and it can be interrupted. Two pinned workers share one project: `voice-inquiry-mcp`, the caller, and `voice-inquiry-sandbox-ivr`, a mock store with a two-level menu, hold music and a clerk.
 - **A zero-build operator console**: HTML, CSS and JavaScript on the Python standard-library HTTP server.
 - **A Web/JSON receipt** as the main channel, because US A2P 10DLC rules limit SMS from new numbers. Twilio SMS stays optional.
 
@@ -35,6 +37,7 @@ voice-inquiry-mcp is an MCP server. Any MCP client can give it a store, an item 
 
 ## Accomplishments that we're proud of
 
+- A real inbound phone call, end to end. On December 22, 2026 a call came in to the Twilio number. The agent asked its question, steered the clerk back on topic, recorded "in stock, hold agreed", read the result back and hung up. The clerk in that call was played by another AI assistant. You can hear it in the demo video.
 - Three end-to-end calls over LiveKit Cloud rooms: English (confirmed), Korean (uncertain) and Japanese (denied).
 - Safety guards and caps live in tested code; the realtime model carries the answer judgment in its instructions.
 - Judges can clone the repo and run the full flow offline, with no keys.
@@ -54,12 +57,13 @@ voice-inquiry-mcp is an MCP server. Any MCP client can give it a store, an item 
 
 ## Built with
 
-python, pydantic, pytest, livekit, twilio, model-context-protocol, html, css, javascript
+python, pydantic, pytest, twilio, livekit, openai, model-context-protocol, html, css, javascript
 
 ## Try it
 
 - **Repository (MIT):** https://github.com/Chris-Chai-Minjae/voice-inquiry-mcp
 - **Project page:** https://chris-chai-minjae.github.io/voice-inquiry-mcp/
+- **Demo video:** https://www.youtube.com/watch?v=i6iYBPQjk5Q
 - **Judge line:** call the number in the judging instructions on Devpost and play the store clerk. The line opens in English and follows your language; 5 minutes per call, 200 calls a day in total and 20 calls a day per caller. Guide: https://chris-chai-minjae.github.io/voice-inquiry-mcp/judge-guide.html (one-page PDF: `submission/judge-guide.pdf`).
 - **Offline, no keys:**
 
