@@ -10,8 +10,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 
 def build_options() -> object:
-    from livekit import agents
-
     role = os.getenv("JUDGE_LINE_AGENT_ROLE", "inquiry").strip().lower()
     if role == "sandbox":
         from voice_inquiry_mcp.adapters.sandbox_ivr_agent import (

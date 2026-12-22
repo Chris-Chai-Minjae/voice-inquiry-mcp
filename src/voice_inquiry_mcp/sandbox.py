@@ -7,9 +7,14 @@ from dataclasses import dataclass
 from typing import Literal
 
 from voice_inquiry_mcp.etiquette import EtiquetteGate, load_etiquette_policy
-from voice_inquiry_mcp.extractor import extract_evidence, render_sms_receipt
+from voice_inquiry_mcp.extractor import (
+    extraction_from_gate_outcome,
+    render_sms_receipt,
+)
 from voice_inquiry_mcp.hold_detector import HoldDetector
 from voice_inquiry_mcp.ivr import IvrNavigator
+from voice_inquiry_mcp.judge_line import JudgeLineConfig
+from voice_inquiry_mcp.judge_realtime import evaluate_stock_answer
 from voice_inquiry_mcp.models import (
     CallResult,
     InquiryStatus,
@@ -326,8 +331,28 @@ def run_sandbox_call(
     )
     t_ms += int(allowed.wait_sec * 1000)
 
-    # Step 8: Anti-hallucination evidence extraction + SMS proof receipt.
-    extracted = extract_evidence(transcript, caller_lang=caller_lang, sip_status=200)
+    # Step 8: Thin structural receipt from the scripted tool answer.
+    scripted_stock = {
+        "confirmed": "confirmed",
+        "denied": "not_in_stock",
+    }.get(outcome, "uncertain")
+    gate_outcome = evaluate_stock_answer(
+        transcript,
+        stock=scripted_stock,
+        hold="not_asked",
+        evidence_quote=callee_reply,
+        reason="scripted sandbox outcome",
+        config=JudgeLineConfig(
+            live_mode=not dry_run,
+            item=item,
+            store_name=target_name,
+        ),
+        caller_lang=caller_lang,
+        allow_hold_question=False,
+    )
+    extracted = extraction_from_gate_outcome(
+        gate_outcome, transcript, caller_lang=caller_lang
+    )
     sip_diag = diagnose_sip_error(200, check.normalized_number, "OK")
     receipt = render_sms_receipt(
         target_name=target_name,

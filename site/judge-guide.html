@@ -81,42 +81,37 @@
   <div class="top"><a class="name" href="./">voice-inquiry-mcp</a><span>Judge guide · Twilio Voice AI Hackathon, Track 1</span></div>
 
   <h1>Test it in 60 seconds</h1>
-  <p class="lead">Dial in and play the store clerk. The AI plays the customer and asks about an item. Answer the way a real clerk would.</p>
-  <div class="line"><span class="status soon">Line opens soon</span><span>Test line: <span class="placeholder num">&lt;JUDGE_TEST_NUMBER&gt;</span>, listed in the Devpost submission</span></div>
+  <p class="lead">Dial in and play the store clerk. Inbound calls over the phone network work; outbound calls through Twilio to US numbers are still blocked (error 32203). The AI plays the customer and asks about an item. Answer the way a real clerk would.</p>
+  <div class="line"><span class="status ok">Line live</span><span>Test line: <span class="placeholder num">&lt;JUDGE_TEST_NUMBER&gt;</span>, listed in the Devpost submission</span></div>
 
   <h2>Start</h2>
   <ol class="steps">
     <li><span class="n">1</span><b>Call the test line</b><p><span class="placeholder num">&lt;JUDGE_TEST_NUMBER&gt;</span> from any phone.</p></li>
-    <li><span class="n">2</span><b>Pick a language</b>
-      <ul class="menu"><li><span class="key">1</span>English</li><li><span class="key">2</span>한국어</li><li><span class="key">3</span>日本語</li></ul>
-    </li>
-    <li><span class="n">3</span><b>Answer as the clerk</b><p>The AI asks whether an item is in stock. Say yes, no, or anything in between.</p></li>
+    <li><span class="n">2</span><b>Start talking</b><p>It opens in English and follows your language: English, Korean or Japanese. There is no key menu.</p></li>
+    <li><span class="n">3</span><b>Answer as the clerk</b><p>The AI asks whether the item is in stock and can be held for two hours. Reply the way a real clerk would.</p></li>
   </ol>
 
   <h2>What to try</h2>
   <div class="tries">
-    <div class="try"><b>Hedge</b><span class="say"><small>Say</small>“Maybe next week, I’m not sure.”</span><span class="expect"><small>Expect</small>It reports uncertain and keeps your exact words. It does not report in stock.</span></div>
-    <div class="try"><b>Put it on hold</b><span class="say"><small>Say</small>“Please hold.” Then stay quiet or play music.</span><span class="expect"><small>Expect</small>It stays silent, and speaks again when you come back.</span></div>
-    <div class="try"><b>Say goodbye early</b><span class="say"><small>Say</small>“Thanks, bye.” before it finishes asking.</span><span class="expect"><small>Expect</small>It thanks you and says goodbye before it hangs up.</span></div>
+    <div class="try"><b>Hedge</b><span class="say"><small>Say</small>“Maybe next week, I’m not sure.”</span><span class="expect"><small>Expect</small>The model is instructed to record uncertain with your exact words.</span></div>
+    <div class="try"><b>Say yes</b><span class="say"><small>Say</small>“Yes, we have it in stock.”</span><span class="expect"><small>Expect</small>The model is instructed to record confirmed and ask whether it can hold one for two hours.</span></div>
+    <div class="try"><b>Say sold out</b><span class="say"><small>Say</small>“Sorry, we’re sold out.”</span><span class="expect"><small>Expect</small>The model is instructed to record not in stock and say the denied summary.</span></div>
   </div>
 
   <div class="two">
     <section>
       <h2>What to look for</h2>
       <ul>
-        <li>At the end it reads its result aloud in one sentence. It should match what you said: confirmed, denied or uncertain.</li>
-        <li>It stays quiet while you have it on hold.</li>
-        <li>Its goodbye plays to the end before the line closes. If you hang up first, the call simply ends.</li>
+        <li>The model is instructed to say the recorded closing summary directly; it should reflect the recorded result: confirmed, denied or uncertain.</li>
+        <li>The model is instructed to say a short goodbye before calling <code>finish_call</code>. If you hang up first, the call ends.</li>
       </ul>
     </section>
     <section id="limits">
-      <!-- FILL HERE: the judge-line caps. This is the only place they appear.
-           After filling, print this page to PDF (Letter, background graphics on)
-           and replace submission/judge-guide.pdf. -->
       <h2>Limits</h2>
       <ul>
-        <li>Each call ends after <span class="placeholder">&lt;PER_CALL_CAP&gt;</span>.</li>
-        <li>The line takes <span class="placeholder">&lt;DAILY_CAP&gt;</span> calls a day in total.</li>
+        <li>Each call ends after 5 minutes.</li>
+        <li>The line takes 40 calls a day in total.</li>
+        <li>Each caller number can make 3 calls a day.</li>
         <li>English, Korean and Japanese only.</li>
         <li>Over the cap, or no answer? Run the offline demo below.</li>
       </ul>

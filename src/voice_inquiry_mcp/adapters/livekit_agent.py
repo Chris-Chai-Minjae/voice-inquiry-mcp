@@ -1,7 +1,7 @@
 """Optional LiveKit Cloud realtime voice worker for voice-inquiry-mcp.
 
 This module wraps the core deterministic guards (`EtiquetteGate`, `HoldDetector`,
-`WhisperManager`, `IvrNavigator`, `PreDialGuard`, and `extract_evidence`) behind a
+`WhisperManager`, `IvrNavigator`, `PreDialGuard`, and the shared stock gate) behind a
 LiveKit Cloud worker using an explicit `agent_name="voice-inquiry-mcp"` so it never
 collides with other agents sharing the same LiveKit project.
 
@@ -15,6 +15,7 @@ import asyncio
 import importlib.util
 import inspect
 import json
+import logging
 import math
 import os
 import re
@@ -23,12 +24,28 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from voice_inquiry_mcp.etiquette import EtiquetteGate, HangupDecision
-from voice_inquiry_mcp.extractor import ExtractionOutput, extract_evidence, render_sms_receipt
+from voice_inquiry_mcp.extractor import (
+    ExtractionOutput,
+    extraction_from_gate_outcome,
+    render_sms_receipt,
+)
 from voice_inquiry_mcp.hold_detector import HoldDetector, HoldTransition
 from voice_inquiry_mcp.ivr import IvrDecision, IvrNavigator
+from voice_inquiry_mcp.judge_line import JudgeLineConfig
+from voice_inquiry_mcp.judge_realtime import (
+    RealtimeAnswerGate,
+    RealtimeVoiceSettings,
+    await_transcript_sync,
+    evaluate_stock_answer,
+    opening_reply_instructions,
+    outbound_realtime_instructions,
+    realtime_model_kwargs,
+    set_audio_input_enabled,
+)
 from voice_inquiry_mcp.models import (
     CallResult,
     EtiquetteState,
+    InquiryStatus,
     IvrMode,
     SafetyCheckResult,
     TranscriptTurn,
@@ -37,6 +54,14 @@ from voice_inquiry_mcp.models import (
 from voice_inquiry_mcp.personas import load_persona
 from voice_inquiry_mcp.safety import DEFAULT_MAX_DURATION_SEC, PreDialGuard
 from voice_inquiry_mcp.whisper import WhisperManager
+
+try:
+    from livekit.agents import RunContext  # type: ignore  # noqa: F401
+except Exception:
+    RunContext = Any  # type: ignore  # noqa: F401
+
+
+logger = logging.getLogger("voice-inquiry-mcp.livekit-agent")
 
 DEFAULT_AGENT_NAME = "voice-inquiry-mcp"
 ROOM_PREFIX = "inquiry-session-"
@@ -263,6 +288,14 @@ class InquirySessionRuntime:
             mode=payload.ivr_mode,
             preset_digits=list(payload.preset_digits),
         )
+        self.answer_gate = RealtimeAnswerGate(
+            JudgeLineConfig(
+                live_mode=not self.config.dry_run,
+                item=payload.item or "Trail Shoes",
+                store_name=payload.target_name or "Demo Store",
+            ),
+            caller_lang=payload.caller_lang,
+        )
         self.transcript: list[TranscriptTurn] = []
         self.confidentiality_hits: list[str] = []
         self.last_safety_check: SafetyCheckResult | None = None
@@ -308,6 +341,10 @@ class InquirySessionRuntime:
                     timestamp_ms=ts_ms,
                 )
             )
+            if turn_speaker == "callee":
+                self.answer_gate.record_callee_turn(
+                    text.strip(), language=self.payload.lang
+                )
         ivr_decision: IvrDecision | None = None
         if speaker == "ivr" and not is_music:
             ivr_decision = self.ivr.next_step(text, timestamp_ms=ts_ms)
@@ -367,14 +404,80 @@ class InquirySessionRuntime:
             remote_hangup=remote_hangup,
         )
 
-    def finalize_result(self, *, sip_status: int | None = 200, duration_sec: float = 0.0) -> CallResult:
-        """Produce the final evidence-backed `CallResult` and SMS Proof Receipt."""
-        extraction: ExtractionOutput = extract_evidence(
-            self.transcript,
-            caller_lang=self.payload.caller_lang,
-            sip_status=sip_status,
+    def record_stock_answer(
+        self,
+        stock: Any,
+        hold: Any,
+        evidence_quote: Any = "",
+        reason: Any = "",
+        *,
+        stale_transcript: bool = False,
+    ) -> Any:
+        """Record the realtime model's `record_stock_answer` tool call."""
+        decision = self.answer_gate.record_answer(
+            stock,
+            hold,
+            evidence_quote,
+            reason,
+            stale_transcript=stale_transcript,
+            allow_hold_question=True,
         )
+        logger.info(
+            "outbound stock answer",
+            extra={
+                "outbound_event": "tool_result",
+                "final_status": decision.final_status.value,
+                "gate_reason": decision.gate_reason,
+                "hold": decision.hold,
+                "schema_valid": decision.schema_valid,
+                "evidence_match": decision.evidence_match,
+            },
+        )
+        return decision
+
+    async def finalize_result_async(
+        self,
+        *,
+        sip_status: int | None = 200,
+        duration_sec: float = 0.0,
+    ) -> CallResult:
+        return self.finalize_result(sip_status=sip_status, duration_sec=duration_sec)
+
+    def finalize_result(
+        self,
+        *,
+        sip_status: int | None = 200,
+        duration_sec: float = 0.0,
+    ) -> CallResult:
+        """Produce the final evidence-backed `CallResult` and SMS Proof Receipt."""
         effective_dry_run = self.config.dry_run or self.payload.dry_run
+        if sip_status is not None and sip_status != 200:
+            extraction = ExtractionOutput(
+                status=InquiryStatus.UNCERTAIN,
+                confidence=0.1,
+                evidence_quote=None,
+                translated_quote=None,
+                follow_up_needed=True,
+            )
+        else:
+            decision = self.answer_gate.final_decision
+            if decision is None:
+                decision = evaluate_stock_answer(
+                    self.answer_gate.transcript,
+                    stock=None,
+                    config=JudgeLineConfig(
+                        live_mode=not effective_dry_run,
+                        item=self.payload.item or "Trail Shoes",
+                        store_name=self.payload.target_name or "Demo Store",
+                    ),
+                    caller_lang=self.payload.caller_lang,
+                    allow_hold_question=False,
+                )
+            extraction = extraction_from_gate_outcome(
+                decision,
+                self.transcript,
+                caller_lang=self.payload.caller_lang,
+            )
         receipt = render_sms_receipt(
             target_name=self.payload.target_name,
             target_number=self.payload.target_number,
@@ -418,6 +521,30 @@ async def _maybe_await(result: Any) -> Any:
     if inspect.isawaitable(result):
         return await result
     return result
+
+
+async def _delete_room(ctx: Any) -> None:
+    room = getattr(ctx, "room", None)
+    delete_room = getattr(ctx, "delete_room", None)
+    if callable(delete_room):
+        try:
+            await asyncio.wait_for(_maybe_await(delete_room()), timeout=5.0)
+        except Exception:
+            logger.warning("failed to delete outbound room", exc_info=True)
+        return
+    room_delete = getattr(room, "delete_room", None) if room is not None else None
+    if callable(room_delete):
+        try:
+            await asyncio.wait_for(_maybe_await(room_delete()), timeout=5.0)
+        except Exception:
+            logger.warning("failed to delete outbound room", exc_info=True)
+        return
+    disconnect = getattr(room, "disconnect", None) if room is not None else None
+    if callable(disconnect):
+        try:
+            await asyncio.wait_for(_maybe_await(disconnect()), timeout=5.0)
+        except Exception:
+            logger.warning("failed to disconnect outbound room", exc_info=True)
 
 
 class LiveKitMediaBridge:
@@ -639,7 +766,7 @@ class LiveKitMediaBridge:
 
         if remote_hangup:
             decision = self.runtime.request_hangup(remote_hangup=True)
-            result = self.runtime.finalize_result(sip_status=200)
+            result = await self.runtime.finalize_result_async(sip_status=200)
             await self.publish_event({"type": "call_result", "result": result.model_dump(mode="json")})
             self.disconnect_reason = reason
             await self._perform_disconnect()
@@ -658,7 +785,7 @@ class LiveKitMediaBridge:
         if decision.allowed and decision.wait_sec > 0:
             await asyncio.sleep(decision.wait_sec)
 
-        result = self.runtime.finalize_result(sip_status=200)
+        result = await self.runtime.finalize_result_async(sip_status=200)
         await self.publish_event({"type": "call_result", "result": result.model_dump(mode="json")})
         self.disconnect_reason = reason
         await self._perform_disconnect()
@@ -735,6 +862,459 @@ class LiveKitMediaBridge:
         return self.runtime.request_hangup()
 
 
+async def _wait_speech(handle: Any, timeout: float = 15.0) -> bool:
+    if handle is None:
+        return False
+    try:
+        if inspect.isawaitable(handle):
+            await asyncio.wait_for(handle, timeout=timeout)
+            return True
+        wait_fn = getattr(handle, "wait_for_playout", None)
+        if callable(wait_fn):
+            maybe = wait_fn()
+            if inspect.isawaitable(maybe):
+                await asyncio.wait_for(maybe, timeout=timeout)
+            return True
+    except Exception:
+        return False
+    return False
+
+
+def _extract_item_text(item: Any) -> tuple[str, str]:
+    role = str(getattr(item, "role", "") or "")
+    text_content = getattr(item, "text_content", None)
+    if isinstance(text_content, str) and text_content.strip():
+        return role, text_content.strip()
+    content = getattr(item, "content", None)
+    if isinstance(content, str):
+        return role, content.strip()
+    if isinstance(content, list):
+        parts = [part for part in content if isinstance(part, str) and part.strip()]
+        return role, " ".join(parts).strip()
+    return role, ""
+
+
+async def run_outbound_realtime_session(
+    ctx: Any,
+    runtime: InquirySessionRuntime,
+    *,
+    opening: bool = True,
+    max_duration_sec: float | None = None,
+) -> CallResult:
+    """Talk to the store with the realtime model and finalize through the thin gate."""
+    from livekit.agents import Agent, AgentSession, function_tool
+    from livekit.agents.inference.realtime import RealtimeModel
+
+    from voice_inquiry_mcp.judge_realtime import normalize_evidence, summary_matches_text
+    from voice_inquiry_mcp.redaction import redact_numbers
+
+    settings = RealtimeVoiceSettings.from_env()
+    effective_dry_run = runtime.config.dry_run or runtime.payload.dry_run
+    runtime_config = JudgeLineConfig(
+        live_mode=not effective_dry_run,
+        item=runtime.payload.item or "Trail Shoes",
+        store_name=runtime.payload.target_name or "Demo Store",
+    )
+    gate = runtime.answer_gate
+    gate.config = runtime_config
+    gate.caller_lang = runtime.payload.caller_lang
+
+    loop = asyncio.get_running_loop()
+    started_at = loop.time()
+    cap = float(
+        max_duration_sec
+        if max_duration_sec is not None
+        else (runtime.config.max_duration_sec or DEFAULT_MAX_DURATION_SEC)
+    )
+    deadline = started_at + cap
+    finish_event = asyncio.Event()
+    closed_event = asyncio.Event()
+    transcript_event = asyncio.Event()
+    transcript_pending_event = asyncio.Event()
+    transcript_pending_event.set()
+    committed_speech_turns = 0
+    resolved_transcript_turns = 0
+    recorded_item_ids: set[str] = set()
+    resolved_item_ids: set[str] = set()
+    last_recorded_text = {"text": "", "at": 0.0}
+    background_tasks: set[asyncio.Task[Any]] = set()
+
+    bridge = LiveKitMediaBridge(runtime=runtime, room=getattr(ctx, "room", None))
+
+    def _spawn_task(coro: Any, name: str) -> asyncio.Task[Any]:
+        task = asyncio.create_task(coro, name=name)
+        background_tasks.add(task)
+        task.add_done_callback(background_tasks.discard)
+        return task
+
+    def _pending_turns() -> int:
+        return max(0, committed_speech_turns - resolved_transcript_turns)
+
+    def _refresh_pending_event() -> None:
+        if _pending_turns() > 0:
+            transcript_pending_event.clear()
+        else:
+            transcript_pending_event.set()
+            transcript_event.set()
+
+    def _note_speech_committed() -> None:
+        nonlocal committed_speech_turns
+        committed_speech_turns += 1
+        _refresh_pending_event()
+
+    def _resolve_transcript_turn(item_id: str | None) -> None:
+        nonlocal resolved_transcript_turns
+        if item_id:
+            if item_id in resolved_item_ids:
+                return
+            resolved_item_ids.add(item_id)
+        resolved_transcript_turns += 1
+        _refresh_pending_event()
+
+    def _record_user_text(
+        text: str,
+        language: str | None = None,
+        *,
+        item_id: str | None = None,
+    ) -> bool:
+        clean = (text or "").strip()
+        if item_id and item_id in recorded_item_ids:
+            return False
+        now = loop.time()
+        if (
+            not item_id
+            and clean
+            and clean == last_recorded_text["text"]
+            and now - last_recorded_text["at"] < 0.5
+        ):
+            return False
+        if item_id:
+            recorded_item_ids.add(item_id)
+        if not clean:
+            return False
+        last_recorded_text["text"] = clean
+        last_recorded_text["at"] = now
+        ts_ms = int((now - started_at) * 1000)
+        speaker = "ivr" if _looks_like_ivr_prompt(clean) else "callee"
+        hold_tx, ivr_decision = runtime.handle_incoming_audio_text(
+            clean,
+            is_music=False,
+            speaker=speaker,
+            timestamp_ms=ts_ms,
+        )
+        if ivr_decision is not None and ivr_decision.digit:
+            _spawn_task(
+                bridge.publish_dtmf(ivr_decision.digit, reason=ivr_decision.reason),
+                "outbound_dtmf",
+            )
+        _spawn_task(
+            bridge.publish_event(
+                {
+                    "type": "transcript_turn",
+                    "call_id": runtime.call_id,
+                    "speaker": "ivr" if speaker == "ivr" else "callee",
+                    "text": clean,
+                    "timestamp_ms": ts_ms,
+                    "hold_state": hold_tx.state.value,
+                }
+            ),
+            "outbound_transcript_event",
+        )
+        logger.info(
+            "outbound callee turn",
+            extra={
+                "outbound_event": "callee_turn",
+                "speaker": speaker,
+                "text_chars": len(clean),
+                "text": redact_numbers(clean, max_chars=1200),
+            },
+        )
+        transcript_event.set()
+        return True
+
+    def _on_assistant_text(text: str) -> None:
+        clean = (text or "").strip()
+        if not clean:
+            return
+        decision = gate.final_decision
+        summary = decision.summary_text if decision else None
+        pending_finish: str | None = None
+        if summary and summary_matches_text(summary, clean):
+            verbatim = normalize_evidence(summary) == normalize_evidence(clean)
+            if not gate.summary_spoken:
+                pending_finish = gate.mark_summary_spoken()
+                logger.info(
+                    "outbound summary_spoken",
+                    extra={
+                        "outbound_event": "summary_spoken",
+                        "final_status": decision.final_status.value if decision else None,
+                        "recorded_summary": redact_numbers(summary, max_chars=1200),
+                        "spoken_summary": redact_numbers(clean, max_chars=1200),
+                        "summary_verbatim": verbatim,
+                        "summary_matches_result": True,
+                    },
+                )
+        logger.info(
+            "outbound assistant speech",
+            extra={
+                "outbound_event": "assistant_speech",
+                "text": redact_numbers(clean, max_chars=1200),
+                "text_chars": len(clean),
+                "matches_recorded_summary": bool(summary and summary_matches_text(summary, clean)),
+                "has_recorded_result": decision is not None,
+            },
+        )
+        runtime.record_agent_utterance(
+            clean,
+            playback_completed=True,
+            timestamp_ms=int((loop.time() - started_at) * 1000),
+        )
+        if pending_finish is not None:
+            logger.info(
+                "outbound finish_call",
+                extra={
+                    "outbound_event": "finish_call",
+                    "ok": True,
+                    "reason": pending_finish,
+                    "near_cap": False,
+                    "summary_spoken": gate.summary_spoken,
+                    "error": None,
+                    "after_summary": True,
+                },
+            )
+            finish_event.set()
+
+    def _on_user_transcribed(ev: Any) -> None:
+        if not bool(getattr(ev, "is_final", True)):
+            return
+        raw_item_id = getattr(ev, "item_id", None)
+        item_id = str(raw_item_id) if raw_item_id else None
+        _record_user_text(
+            str(getattr(ev, "transcript", "") or ""),
+            getattr(ev, "language", None),
+            item_id=item_id,
+        )
+        _resolve_transcript_turn(item_id)
+
+    def _on_user_state(ev: Any) -> None:
+        old_state = str(getattr(ev, "old_state", "") or "")
+        new_state = str(getattr(ev, "new_state", "") or "")
+        if old_state == "speaking" and new_state == "listening":
+            _note_speech_committed()
+
+    def _on_conversation_item(ev: Any) -> None:
+        item = getattr(ev, "item", None)
+        role, text = _extract_item_text(item)
+        clean = (text or "").strip()
+        if role == "user":
+            raw_item_id = getattr(item, "id", None)
+            item_id = str(raw_item_id) if raw_item_id else None
+            if item_id and item_id in resolved_item_ids:
+                return
+            if clean:
+                _record_user_text(
+                    clean,
+                    getattr(item, "language", None),
+                    item_id=item_id,
+                )
+                _resolve_transcript_turn(item_id)
+            return
+        if role == "assistant" and clean:
+            _on_assistant_text(clean)
+
+    def _on_session_close(_ev: Any) -> None:
+        closed_event.set()
+
+    def _on_session_error(ev: Any) -> None:
+        error = getattr(ev, "error", None)
+        logger.warning(
+            "outbound session error",
+            extra={
+                "outbound_event": "session_error",
+                "error_type": type(error).__name__ if error is not None else None,
+            },
+        )
+
+    class OutboundRealtimeAgent(Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions=outbound_realtime_instructions(runtime_config))
+
+        @function_tool
+        async def record_stock_answer(
+            self,
+            stock: str,
+            hold: str,
+            evidence_quote: str,
+            reason: str,
+        ) -> str:
+            """Record the clerk's stock and hold answer for the app's thin checks."""
+            stale = not await await_transcript_sync(
+                pending=_pending_turns,
+                pending_event=transcript_pending_event,
+                transcript_event=transcript_event,
+                has_transcript=lambda: bool(gate.transcript),
+            )
+            decision = runtime.record_stock_answer(
+                stock,
+                hold,
+                evidence_quote,
+                reason,
+                stale_transcript=stale,
+            )
+            logger.info(
+                "outbound tool result",
+                extra={
+                    "outbound_event": "tool_result",
+                    "final_status": decision.final_status.value,
+                    "gate_reason": decision.gate_reason,
+                    "schema_valid": decision.schema_valid,
+                    "evidence_match": decision.evidence_match,
+                    "hold": decision.hold,
+                    "stale_transcript": stale,
+                    "evidence_quote": redact_numbers(evidence_quote, max_chars=1200),
+                },
+            )
+            return decision.tool_message()
+
+        @function_tool
+        async def finish_call(
+            self,
+            context: RunContext,
+            reason: str = "completed",
+        ) -> str:
+            """End the call after saying the recorded closing summary and a goodbye."""
+            from livekit.agents import StopResponse
+
+            wait_fn = getattr(context, "wait_for_playout", None)
+            if callable(wait_fn):
+                try:
+                    maybe = wait_fn()
+                    if inspect.isawaitable(maybe):
+                        await asyncio.wait_for(maybe, timeout=10.0)
+                except Exception:
+                    pass
+            near_cap = deadline - loop.time() <= 5.0
+            result = gate.request_finish(reason or "completed", near_cap=near_cap)
+            logger.info(
+                "outbound finish_call",
+                extra={
+                    "outbound_event": "finish_call",
+                    "ok": bool(result.get("ok")),
+                    "reason": reason or "completed",
+                    "near_cap": near_cap,
+                    "summary_spoken": gate.summary_spoken,
+                },
+            )
+            if result.get("ok"):
+                finish_event.set()
+                raise StopResponse()
+            return json.dumps(result)
+
+    rt_model = RealtimeModel(settings.model, **realtime_model_kwargs(settings))
+    session = AgentSession(
+        llm=rt_model,
+        turn_handling={"turn_detection": "realtime_llm"},
+    )
+    session.on("user_input_transcribed", _on_user_transcribed)
+    session.on("user_state_changed", _on_user_state)
+    session.on("conversation_item_added", _on_conversation_item)
+    session.on("close", _on_session_close)
+    session.on("error", _on_session_error)
+
+    room = getattr(ctx, "room", None)
+    room_on = getattr(room, "on", None)
+    if callable(room_on):
+
+        def _on_room_disconnected(*_args: Any, **_kwargs: Any) -> None:
+            closed_event.set()
+
+        room_on("disconnected", _on_room_disconnected)
+
+    end_reason = "completed"
+    try:
+        set_audio_input_enabled(session, False)
+        await session.start(
+            agent=OutboundRealtimeAgent(),
+            room=room,
+        )
+        if opening:
+            try:
+                reply = session.generate_reply(
+                    instructions=opening_reply_instructions(runtime_config),
+                    tool_choice="none",
+                )
+                await _wait_speech(reply, timeout=15.0)
+            except Exception:
+                logger.warning("outbound opening reply failed", exc_info=True)
+        set_audio_input_enabled(session, True)
+        finish_task = asyncio.create_task(finish_event.wait())
+        closed_task = asyncio.create_task(closed_event.wait())
+        try:
+            while True:
+                if finish_task.done() or closed_task.done():
+                    break
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    end_reason = "max_duration_timeout"
+                    break
+                await asyncio.wait(
+                    {finish_task, closed_task},
+                    timeout=min(remaining, 0.25),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+        finally:
+            for task in (finish_task, closed_task):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(finish_task, closed_task, return_exceptions=True)
+        if not finish_event.is_set():
+            end_reason = (
+                "participant_disconnected"
+                if closed_event.is_set()
+                else "max_duration_timeout"
+            )
+        gate.mark_finished(end_reason)
+        result = await runtime.finalize_result_async(
+            sip_status=200,
+            duration_sec=max(0.0, loop.time() - started_at),
+        )
+        await bridge.publish_event(
+            {"type": "call_result", "result": result.model_dump(mode="json")}
+        )
+        payload = gate.final_payload()
+        logger.info(
+            "outbound final_result",
+            extra={
+                "outbound_event": "final_result",
+                "final_status": payload.get("final_status"),
+                "gate_reason": payload.get("gate_reason"),
+                "hold": payload.get("hold"),
+                "hold_label": payload.get("hold_label"),
+                "summary_text": payload.get("summary_text"),
+                "summary_spoken": payload.get("summary_spoken"),
+                "end_reason": end_reason,
+                "tool_calls": len(gate.tool_results),
+                "transcript_turns": len(gate.transcript),
+                "evidence_quote": redact_numbers(
+                    result.evidence_quote or "", max_chars=1200
+                ),
+            },
+        )
+        await asyncio.sleep(1.0)
+        return result
+    finally:
+        for task in list(background_tasks):
+            if not task.done():
+                task.cancel()
+        if background_tasks:
+            await asyncio.gather(*list(background_tasks), return_exceptions=True)
+        try:
+            await asyncio.wait_for(session.aclose(), timeout=5.0)
+        except Exception:
+            pass
+        await _delete_room(ctx)
+
+
 def _require_livekit_agents() -> Any:
     """Import `livekit.agents` lazily with an actionable installation message."""
     try:
@@ -772,7 +1352,7 @@ async def entrypoint(ctx: Any) -> None:
 
     if dry_run:
         # In dry-run mode we never dial a real SIP trunk; finalize immediately.
-        result = runtime.finalize_result(sip_status=200)
+        result = await runtime.finalize_result_async(sip_status=200)
         await ctx.room.local_participant.publish_data(
             result.model_dump_json().encode("utf-8"),
             reliable=True,
@@ -785,18 +1365,20 @@ async def entrypoint(ctx: Any) -> None:
             "OPENAI_API_KEY, and LIVEKIT_SIP_OUTBOUND_TRUNK_ID."
         )
 
-    bridge = LiveKitMediaBridge(runtime=runtime, room=ctx.room)
-    bridge.attach_room_listeners()
-    await bridge.run_with_duration_cap(max_duration_sec=config.max_duration_sec)
+    await run_outbound_realtime_session(runtime=runtime, ctx=ctx)
 
 
 def build_worker_options(config: LiveKitAgentConfig | None = None) -> Any:
     """Build LiveKit `WorkerOptions` pinned to `agent_name='voice-inquiry-mcp'`."""
+    from voice_inquiry_mcp.judge_voice import prewarm_judge_worker
+
     cfg = config or LiveKitAgentConfig.from_env()
     agents = _require_livekit_agents()
     return agents.WorkerOptions(
         entrypoint_fnc=entrypoint,
         agent_name=cfg.agent_name,
+        prewarm_fnc=prewarm_judge_worker,
+        num_idle_processes=1,
     )
 
 

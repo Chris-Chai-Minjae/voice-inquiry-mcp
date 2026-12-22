@@ -127,12 +127,40 @@ def test_runtime_wires_all_guards_offline():
     assert rt.request_hangup().allowed is False
     assert rt.request_hangup(playback_completed=True).allowed is True
 
+    rt.record_stock_answer(
+        "confirmed",
+        "not_asked",
+        "Yes, we have it in stock and ready for pickup.",
+        "clerk confirmed",
+    )
     result = rt.finalize_result(sip_status=200, duration_sec=12.5)
     assert result.status == InquiryStatus.CONFIRMED
     assert result.etiquette_verified is True
     assert result.dry_run is True
     assert len(result.ivr_path) == 1
     assert "[DRY-RUN]" in result.sms_receipt
+
+
+def test_runtime_non_200_sip_status_becomes_uncertain():
+    payload = InquiryJobPayload(
+        session_id="sip-480-1",
+        target_number="+1-555-0100",
+        target_name="Demo Store",
+        item="Trail Shoes",
+        dry_run=True,
+    )
+    rt = InquirySessionRuntime(payload=payload, config=LiveKitAgentConfig(dry_run=True))
+    rt.handle_incoming_audio_text(
+        "Yes, we have it in stock.", speaker="callee", timestamp_ms=100
+    )
+    rt.record_stock_answer(
+        "confirmed", "agreed", "Yes, we have it in stock.", "ok"
+    )
+    result = rt.finalize_result(sip_status=480, duration_sec=2.0)
+    assert result.status == InquiryStatus.UNCERTAIN
+    assert result.follow_up_needed is True
+    assert result.evidence_quote is None
+    assert result.sip_status == 480
 
 
 def test_runtime_blocks_emergency_number_even_in_dry_run():
@@ -171,12 +199,19 @@ async def test_entrypoint_consumes_quota_only_for_live_calls(monkeypatch: pytest
         self.whisper = livekit_agent.WhisperManager()
         self.persona = livekit_agent.load_persona(payload.persona, allow_custom_paths=False)
         self.ivr = livekit_agent.IvrNavigator(mode=payload.ivr_mode)
+        self.answer_gate = livekit_agent.RealtimeAnswerGate(
+            livekit_agent.JudgeLineConfig(
+                item=payload.item or "Trail Shoes",
+                store_name=payload.target_name or "Demo Store",
+            ),
+            caller_lang=payload.caller_lang,
+        )
         self.transcript = []
         self.confidentiality_hits = []
         self.last_safety_check = None
 
-    async def noop_run(self, *, max_duration_sec=None):
-        return self.runtime.request_hangup()
+    async def noop_run(ctx, runtime, **kwargs):
+        return None
 
     class FakeParticipant:
         async def publish_data(self, _data: bytes, reliable: bool = True) -> None:
@@ -198,7 +233,7 @@ async def test_entrypoint_consumes_quota_only_for_live_calls(monkeypatch: pytest
             return None
 
     monkeypatch.setattr(livekit_agent.InquirySessionRuntime, "__init__", fake_runtime_init)
-    monkeypatch.setattr(livekit_agent.LiveKitMediaBridge, "run_with_duration_cap", noop_run)
+    monkeypatch.setattr(livekit_agent, "run_outbound_realtime_session", noop_run)
     monkeypatch.setenv("LIVEKIT_URL", "wss://example.livekit.cloud")
     monkeypatch.setenv("LIVEKIT_API_KEY", "APIkey")
     monkeypatch.setenv("LIVEKIT_API_SECRET", "secret")

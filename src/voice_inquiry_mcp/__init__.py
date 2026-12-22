@@ -1,7 +1,7 @@
 """voice-inquiry-mcp: multilingual phone inquiry MCP server."""
 
 from voice_inquiry_mcp.etiquette import EtiquetteGate, load_etiquette_policy
-from voice_inquiry_mcp.extractor import extract_evidence, render_sms_receipt
+from voice_inquiry_mcp.extractor import render_sms_receipt
 from voice_inquiry_mcp.fallback import check_inventory_fallback
 from voice_inquiry_mcp.hold_detector import HoldDetector
 from voice_inquiry_mcp.ivr import IvrNavigator
@@ -24,7 +24,6 @@ __all__ = [
     "WhisperManager",
     "check_inventory_fallback",
     "diagnose_sip_error",
-    "extract_evidence",
     "load_etiquette_policy",
     "render_sms_receipt",
     "run_sandbox_call",

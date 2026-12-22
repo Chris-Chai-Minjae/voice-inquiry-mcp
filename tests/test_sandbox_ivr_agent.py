@@ -5,7 +5,8 @@ from voice_inquiry_mcp.adapters.sandbox_ivr_agent import (
     SandboxIvrStage,
     SandboxIvrStateMachine,
 )
-from voice_inquiry_mcp.extractor import extract_evidence
+from voice_inquiry_mcp.extractor import extraction_from_gate_outcome
+from voice_inquiry_mcp.judge_realtime import evaluate_stock_answer
 from voice_inquiry_mcp.models import InquiryStatus, TranscriptTurn
 
 
@@ -37,10 +38,19 @@ def test_sandbox_ivr_full_flow_matches_extractor(lang: str, outcome: str):
     assert t5.stage == SandboxIvrStage.ANSWERED
     assert t5.speaker == "callee"
 
-    extracted = extract_evidence(
-        [TranscriptTurn(speaker="callee", text=t5.text, lang=lang)],
+    tool_stock = "not_in_stock" if outcome == "denied" else outcome
+    turn = TranscriptTurn(speaker="callee", text=t5.text, lang=lang)
+    decision = evaluate_stock_answer(
+        [turn],
+        stock=tool_stock,
+        hold="not_asked",
+        evidence_quote=t5.text,
+        reason="test",
         caller_lang="en-US",
-        sip_status=200,
+        allow_hold_question=False,
+    )
+    extracted = extraction_from_gate_outcome(
+        decision, [turn], caller_lang="en-US"
     )
     assert extracted.status == InquiryStatus(outcome)
 

@@ -4,16 +4,15 @@ from voice_inquiry_mcp.judge_line import (
     JUDGE_MAX_CALL_SECONDS,
     JudgeLanguageMenu,
     JudgeLineConfig,
-    JudgeLineFlow,
     JudgeLineGuard,
-    JudgeStage,
     LoopbackInquiryFlow,
     LoopbackStage,
     caller_from_sip_attributes,
     is_outbound_caller,
     route_inbound_call,
 )
-from voice_inquiry_mcp.models import EtiquetteState, InquiryStatus
+from voice_inquiry_mcp.models import InquiryStatus
+from judge_fakes import tool_answer
 
 
 def test_route_inbound_call_and_sip_caller_attribute():
@@ -126,201 +125,6 @@ def test_language_menu_digits_timeout_and_invalid():
     assert invalid.selected is False
 
 
-def test_judge_flow_confirmed_summary_farewell_and_courtesy_gate():
-    cfg = JudgeLineConfig(
-        live_mode=True,
-        item="Trail Shoes",
-        store_name="Demo Store",
-        hold_hours=2,
-    )
-    flow = JudgeLineFlow(caller_number="+15550199", config=cfg, authorized=True)
-    menu = flow.start()
-    assert menu.kind == "language_menu"
-    ask_item = flow.choose_language("1")
-    assert ask_item.kind == "ask_item"
-    assert "Trail Shoes" in ask_item.text
-
-    ask_hold = flow.handle_callee_text(
-        "Yes, we have it in stock and ready for pickup today."
-    )
-    assert ask_hold.stage == JudgeStage.AWAIT_HOLD_ANSWER
-    assert ask_hold.prompt is not None
-    assert ask_hold.prompt.kind == "ask_hold"
-
-    summary = flow.handle_callee_text("Yes, we can hold one for two hours.")
-    assert summary.stage == JudgeStage.AWAIT_SUMMARY_PLAYBACK
-    assert summary.prompt is not None
-    assert summary.prompt.kind == "summary"
-    assert summary.prompt.text.count(".") == 1
-    assert "Trail Shoes" in summary.prompt.text
-    assert "in stock" in summary.prompt.text
-    assert "two hours" in summary.prompt.text
-    assert summary.call_result is not None
-    assert summary.call_result.status == InquiryStatus.CONFIRMED
-    assert summary.call_result.evidence_quote == (
-        "Yes, we have it in stock and ready for pickup today."
-    )
-    assert summary.call_result.dry_run is False
-    assert summary.call_result.ivr_path == []
-
-    farewell = flow.on_summary_playback_completed()
-    assert farewell.kind == "farewell"
-    assert "thank you" in farewell.text.lower()
-    decision = flow.on_farewell_playback_completed()
-    assert decision.allowed is True
-    assert decision.state == EtiquetteState.READY_TO_HANGUP
-    assert decision.wait_sec == 1.0
-    assert flow.stage == JudgeStage.ENDED
-    assert flow.call_result is not None
-    assert flow.call_result.etiquette_verified is True
-    assert flow.call_result.etiquette_state == EtiquetteState.READY_TO_HANGUP
-
-
-def test_judge_flow_denied_skips_hold_and_defaults_to_dry_run():
-    flow = JudgeLineFlow(caller_number="+15550199", authorized=True)
-    flow.start()
-    flow.choose_language("1")
-    summary = flow.handle_callee_text("Sorry, that item is currently sold out.")
-    assert summary.stage == JudgeStage.AWAIT_SUMMARY_PLAYBACK
-    assert summary.prompt is not None
-    assert "does not have" in summary.prompt.text
-    assert summary.call_result is not None
-    assert summary.call_result.status == InquiryStatus.DENIED
-    assert summary.call_result.follow_up_needed is False
-    assert summary.call_result.dry_run is True
-
-
-def test_judge_flow_uncertain_after_honest_uncertainty():
-    flow = JudgeLineFlow(caller_number="+15550199", authorized=True)
-    flow.start()
-    flow.choose_language("1")
-    summary = flow.handle_callee_text("I'm not sure, let me check later and call back.")
-    assert summary.stage == JudgeStage.AWAIT_SUMMARY_PLAYBACK
-    assert summary.call_result is not None
-    assert summary.call_result.status == InquiryStatus.UNCERTAIN
-    assert summary.call_result.follow_up_needed is True
-    assert summary.call_result.confidence <= 0.45
-    assert summary.prompt is not None
-    assert "uncertain" in summary.prompt.text.lower()
-
-
-def test_judge_flow_hold_suppresses_speech_and_resumes_question():
-    flow = JudgeLineFlow(caller_number="+15550199", authorized=True)
-    flow.start()
-    flow.choose_language("1")
-    flow.handle_callee_text("Yes, we have it in stock and ready for pickup today.")
-    hold = flow.handle_callee_text("Please hold the line. [hold music]")
-    assert hold.suppress_speech is True
-    assert hold.prompt is None
-    assert hold.stage == JudgeStage.AWAIT_HOLD_ANSWER
-
-    resumed = flow.handle_callee_text("Hello, how can I help you?")
-    assert resumed.resumed is True
-    assert resumed.suppress_speech is False
-    assert resumed.prompt is not None
-    assert resumed.prompt.kind == "ask_hold"
-    assert resumed.prompt.text == flow.script.ask_hold
-
-    summary = flow.handle_callee_text("Yes, we can hold it for two hours.")
-    assert summary.stage == JudgeStage.AWAIT_SUMMARY_PLAYBACK
-    assert summary.call_result is not None
-    assert summary.call_result.status == InquiryStatus.CONFIRMED
-
-
-def test_judge_flow_greeting_waits_once_then_extracts():
-    flow = JudgeLineFlow(caller_number="+15550199", authorized=True)
-    flow.start()
-    flow.choose_language("1")
-    greeting = flow.handle_callee_text("Hello, this is Demo Store speaking.")
-    assert greeting.waiting is True
-    assert greeting.prompt is None
-
-    summary = flow.handle_callee_text("Yes, we have it in stock and ready for pickup today.")
-    assert summary.stage == JudgeStage.AWAIT_HOLD_ANSWER
-    final = flow.handle_callee_text("Yes, we can hold it for two hours.")
-    assert final.call_result is not None
-    assert final.call_result.status == InquiryStatus.CONFIRMED
-
-
-@pytest.mark.parametrize(
-    ("digit", "lang", "needle"),
-    [
-        ("1", "en-US", "in stock"),
-        ("2", "ko-KR", "재고"),
-        ("3", "ja-JP", "在庫"),
-    ],
-)
-def test_judge_flow_selected_language_and_farewell(digit: str, lang: str, needle: str):
-    flow = JudgeLineFlow(
-        caller_number="+15550199",
-        config=JudgeLineConfig(live_mode=True),
-        authorized=True,
-    )
-    flow.start()
-    prompt = flow.choose_language(digit)
-    assert flow.lang == lang
-    assert prompt.lang == lang
-    assert needle in prompt.text
-    ask_hold = flow.handle_callee_text("Yes, we have it in stock.")
-    assert ask_hold.prompt is not None
-    flow.handle_callee_text("Yes, we can hold it.")
-    farewell = flow.on_summary_playback_completed()
-    assert farewell.lang == lang
-    decision = flow.on_farewell_playback_completed()
-    assert decision.allowed is True
-    assert flow.call_result is not None
-    assert flow.call_result.etiquette_verified is True
-
-
-def test_judge_flow_blocked_call_uses_courtesy_gate_without_counting_extra():
-    now = 1_700_000_000.0
-    cfg = JudgeLineConfig(
-        live_mode=True,
-        per_caller_daily_limit=1,
-        global_daily_limit=10,
-    )
-    guard = JudgeLineGuard(cfg, clock=lambda: now)
-    first = JudgeLineFlow(
-        caller_number="+15550101",
-        config=cfg,
-        guard=guard,
-        clock=lambda: now,
-    )
-    assert first.start().kind == "language_menu"
-    second = JudgeLineFlow(
-        caller_number="+15550101",
-        config=cfg,
-        guard=guard,
-        clock=lambda: now,
-    )
-    blocked = second.start()
-    assert second.authorized is False
-    assert second.stage == JudgeStage.BLOCKED
-    assert blocked.kind == "blocked"
-    assert "Thank you" in blocked.text
-    assert second.call_result is None
-    decision = second.on_blocked_playback_completed()
-    assert decision.allowed is True
-    assert second.stage == JudgeStage.ENDED
-    assert guard.global_count() == 1
-
-
-def test_judge_flow_remaining_time_and_expiry():
-    now = [1_700_000_000.0]
-    flow = JudgeLineFlow(
-        caller_number="+15550199",
-        config=JudgeLineConfig(live_mode=True, max_call_seconds=300),
-        authorized=True,
-        clock=lambda: now[0],
-        start_time=now[0],
-    )
-    assert flow.remaining_seconds() == 300
-    now[0] += 299.5
-    assert flow.is_expired() is False
-    now[0] += 0.5
-    assert flow.is_expired() is True
-
-
 def test_loopback_flow_navigates_ivr_hold_answers_and_hangs_up_after_gate():
     cfg = JudgeLineConfig(
         live_mode=True,
@@ -361,8 +165,12 @@ def test_loopback_flow_navigates_ivr_hold_answers_and_hangs_up_after_gate():
     assert "in stock" in resumed.prompt.text
     assert "hold one" in resumed.prompt.text
 
+    answer = "Yes, we have it in stock and we can hold one for two hours."
     summary = flow.observe_callee_text(
-        "Yes, we have it in stock and we can hold one for two hours."
+        answer,
+        tool_result=tool_answer(
+            "confirmed", "agreed", evidence_quote=answer
+        ),
     )
     assert summary.stage == LoopbackStage.AWAIT_SUMMARY_PLAYBACK
     assert summary.call_result is not None
@@ -390,11 +198,15 @@ def test_loopback_flow_does_not_claim_hold_without_hold_words():
     flow.observe_callee_text("Press 2 to speak with product staff, or 0 for operator.")
     flow.observe_callee_text("Please hold while we connect you. [hold music]")
     flow.observe_callee_text("Hello, this is Demo Store speaking.")
+    answer = "Yes, we have it in stock and ready for pickup today."
     summary = flow.observe_callee_text(
-        "Yes, we have it in stock and ready for pickup today."
+        answer,
+        tool_result=tool_answer("confirmed", "not_asked", evidence_quote=answer),
     )
     assert summary.prompt is not None
-    assert "cannot hold one" in summary.prompt.text
+    assert "in stock" in summary.prompt.text
+    assert "cannot hold" not in summary.prompt.text
+    assert "can hold" not in summary.prompt.text
     assert summary.call_result is not None
     assert summary.call_result.status == InquiryStatus.CONFIRMED
 
@@ -487,32 +299,6 @@ def test_guard_normalizes_ten_digit_us_caller_keys_to_e164():
     assert duplicate.reason == "per_caller_daily_limit"
     assert guard.counts_for_caller("4155551212") == 1
     assert guard.counts_for_caller("+1 (415) 555-1212") == 1
-
-
-@pytest.mark.parametrize(
-    ("digit", "hold_answer", "needle"),
-    [
-        ("2", "죄송하지만 보류는 안 됩니다.", "보류는 어렵습니다"),
-        ("2", "보류 불가입니다.", "보류는 어렵습니다"),
-        ("2", "보류해 드릴 수 없습니다.", "보류는 어렵습니다"),
-        ("3", "お取り置きはいたしかねます。", "お取り置きは難しい"),
-        ("3", "お取り置き不可です。", "お取り置きは難しい"),
-    ],
-)
-def test_judge_flow_hold_negative_markers_ko_and_ja(digit, hold_answer, needle):
-    flow = JudgeLineFlow(
-        caller_number="+15550199",
-        config=JudgeLineConfig(live_mode=True),
-        authorized=True,
-    )
-    flow.start()
-    flow.choose_language(digit)
-    ask_hold = flow.handle_callee_text("Yes, we have it in stock and ready for pickup today.")
-    assert ask_hold.prompt is not None
-    summary = flow.handle_callee_text(hold_answer)
-    assert summary.prompt is not None
-    assert needle in summary.prompt.text
-    assert summary.call_result is not None
 
 
 def test_loopback_pre_dial_guard_allowlists_only_the_judge_number():

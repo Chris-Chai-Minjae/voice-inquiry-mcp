@@ -16,7 +16,12 @@ from pathlib import Path
 from typing import Any, Callable, Literal
 
 from voice_inquiry_mcp.etiquette import EtiquetteGate, HangupDecision
-from voice_inquiry_mcp.extractor import ExtractionOutput, extract_evidence, render_sms_receipt
+from voice_inquiry_mcp.extractor import (
+    ExtractionOutput,
+    extraction_from_gate_outcome,
+    render_sms_receipt,
+)
+from voice_inquiry_mcp.speech_text import normalize_tts_text
 from voice_inquiry_mcp.hold_detector import HoldDetector, HoldTransition
 from voice_inquiry_mcp.ivr import IvrDecision, IvrNavigator
 from voice_inquiry_mcp.models import (
@@ -217,8 +222,7 @@ class JudgeLineConfig:
                 5.0,
                 120.0,
             ),
-            ledger_salt=os.getenv("JUDGE_LINE_LEDGER_SALT", JUDGE_LEDGER_SALT_DEFAULT).strip()
-            or JUDGE_LEDGER_SALT_DEFAULT,
+            ledger_salt=os.getenv("JUDGE_LINE_LEDGER_SALT", "").strip(),
             tts_voice_id=os.getenv(
                 "JUDGE_LINE_TTS_VOICE_ID", "hpp4J3VqNfWAUOO0d1Us"
             ).strip()
@@ -292,6 +296,11 @@ class JudgeLineGuard:
 
     def _ledger_key(self, caller_key: str) -> str:
         return hashlib.sha256(f"{self.ledger_salt}:{caller_key}".encode("utf-8")).hexdigest()
+
+    def caller_hash(self, caller_number: str | None) -> str:
+        """Return the salted ledger key for logging, never the phone number."""
+        key = self._caller_key(caller_number)
+        return self._ledger_key(key) if key else ""
 
     def _roll_day(self, now: float) -> None:
         key = self._day_key(now)
@@ -562,6 +571,7 @@ class JudgeScript:
     ask_hold: str
     summary_confirmed: str
     summary_confirmed_no_hold: str
+    summary_confirmed_hold_unknown: str
     summary_denied: str
     summary_uncertain: str
     farewell: str
@@ -586,6 +596,9 @@ _JUDGE_SCRIPTS: dict[str, JudgeScript] = {
         summary_confirmed_no_hold=(
             "Here is the result: {store} has {item} in stock but cannot hold one for {hold}."
         ),
+        summary_confirmed_hold_unknown=(
+            "Here is the result: {store} has {item} in stock."
+        ),
         summary_denied="Here is the result: {store} does not have {item} in stock right now.",
         summary_uncertain="Here is the result: stock is uncertain and I will need to follow up.",
         farewell="Thank you for your time. Goodbye!",
@@ -608,6 +621,9 @@ _JUDGE_SCRIPTS: dict[str, JudgeScript] = {
         summary_confirmed_no_hold=(
             "확인 결과, {store}에 {item} 재고는 있지만 {hold} 동안 보류는 어렵습니다."
         ),
+        summary_confirmed_hold_unknown=(
+            "확인 결과, {store}에 {item} 재고가 있습니다."
+        ),
         summary_denied="확인 결과, {store}에 {item} 재고가 없습니다.",
         summary_uncertain="확인 결과, 재고가 불확실해서 다시 확인이 필요합니다.",
         farewell="확인해 주셔서 감사합니다. 안녕히 계세요.",
@@ -629,6 +645,9 @@ _JUDGE_SCRIPTS: dict[str, JudgeScript] = {
         ),
         summary_confirmed_no_hold=(
             "確認結果、{store}に{item}の在庫はありますが、{hold}のお取り置きは難しいです。"
+        ),
+        summary_confirmed_hold_unknown=(
+            "確認結果、{store}に{item}の在庫があります。"
         ),
         summary_denied="確認結果、{store}に{item}の在庫はありません。",
         summary_uncertain="確認結果、在庫は不確実で、再度確認が必要です。",
@@ -654,7 +673,11 @@ def build_judge_script(
         hold = f"{hold_hours}시간"
     else:
         hold = f"{hold_hours}時間"
-    values = {"store": store_name, "item": item, "hold": hold}
+    values = {
+        "store": normalize_tts_text(store_name),
+        "item": normalize_tts_text(item),
+        "hold": hold,
+    }
     return JudgeScript(
         lang=template.lang,
         language_menu=template.language_menu.format(**values),
@@ -662,6 +685,7 @@ def build_judge_script(
         ask_hold=template.ask_hold.format(**values),
         summary_confirmed=template.summary_confirmed.format(**values),
         summary_confirmed_no_hold=template.summary_confirmed_no_hold.format(**values),
+        summary_confirmed_hold_unknown=template.summary_confirmed_hold_unknown.format(**values),
         summary_denied=template.summary_denied.format(**values),
         summary_uncertain=template.summary_uncertain.format(**values),
         farewell=template.farewell,
@@ -688,453 +712,6 @@ class JudgePrompt:
     text: str
     lang: str
     stage: JudgeStage
-
-
-@dataclass(frozen=True)
-class JudgeFlowUpdate:
-    stage: JudgeStage
-    prompt: JudgePrompt | None = None
-    suppress_speech: bool = False
-    resumed: bool = False
-    waiting: bool = False
-    dtmf_digit: str | None = None
-    hold_transition: HoldTransition | None = None
-    call_result: CallResult | None = None
-    hangup: HangupDecision | None = None
-
-
-_GREETING_RE = re.compile(
-    r"^(?:hello|hi|hey|good (?:morning|afternoon|evening)|"
-    r"demo store(?: speaking)?|how can i help(?: you)?(?: today)?|"
-    r"여보세요|안녕하세요|무엇을 도와드릴까요|"
-    r"もしもし|お待たせいたしました|いらっしゃいませ)",
-    re.IGNORECASE,
-)
-_HOLD_POSITIVE = (
-    "yes",
-    "sure",
-    "we can hold",
-    "can hold",
-    "hold it",
-    "hold one",
-    "hold for",
-    "가능",
-    "됩니다",
-    "보류",
-    "네",
-    "있습니다",
-    "お取り置き",
-    "可能",
-    "できます",
-    "はい",
-)
-_HOLD_NEGATIVE = (
-    "can't hold",
-    "cannot hold",
-    "can not hold",
-    "no hold",
-    "not able to hold",
-    "unable to hold",
-    "no, we can",
-    "보류는 어렵",
-    "보류가 어렵",
-    "보류 불가",
-    "보류는 안",
-    "보류가 안",
-    "보류되지 않",
-    "보류해 드릴 수 없",
-    "보류 못",
-    "안 됩니다",
-    "어렵습니다",
-    "불가능",
-    "안돼요",
-    "안돼",
-    "못 합니다",
-    "못해요",
-    "お取り置きはできません",
-    "お取り置きは難しい",
-    "お取り置きはいたしかね",
-    "お取り置き不可",
-    "取り置きはできません",
-    "できかねます",
-    "できません",
-    "無理です",
-    "不可",
-)
-
-
-def _looks_like_greeting(text: str) -> bool:
-    return bool(_GREETING_RE.match((text or "").strip()))
-
-
-def _hold_allowed(text: str | None, *, strict: bool = False) -> bool:
-    lower = (text or "").lower()
-    if not lower.strip():
-        return False
-    if any(marker in lower for marker in _HOLD_NEGATIVE):
-        return False
-    if strict:
-        return any(
-            marker in lower
-            for marker in (
-                "can hold",
-                "we can hold",
-                "hold one",
-                "hold it",
-                "hold for",
-                "able to hold",
-                "보류할 수",
-                "보류 가능",
-                "お取り置きでき",
-            )
-        )
-    return any(marker in lower for marker in _HOLD_POSITIVE)
-
-
-class JudgeLineFlow:
-    """Pure judge-mode conversation flow with honest extraction and courtesy gate."""
-
-    def __init__(
-        self,
-        *,
-        caller_number: str,
-        config: JudgeLineConfig | None = None,
-        guard: JudgeLineGuard | None = None,
-        authorized: bool | None = None,
-        clock: Callable[[], float] = time.time,
-        start_time: float | None = None,
-    ) -> None:
-        self.config = config or JudgeLineConfig()
-        self.caller_number = caller_number
-        self._clock = clock
-        self.started_at = self._clock() if start_time is None else float(start_time)
-        self.guard_decision: JudgeLineGuardDecision | None = None
-        if guard is not None:
-            self.guard_decision = guard.authorize_inbound(caller_number, now=self.started_at)
-            self.authorized = self.guard_decision.allowed
-            self.blocked_reason = self.guard_decision.reason
-        else:
-            self.authorized = True if authorized is None else bool(authorized)
-            self.blocked_reason = "" if self.authorized else "blocked"
-        self.deadline_sec = self.started_at + float(self.config.max_call_seconds)
-        self.language_menu = JudgeLanguageMenu()
-        self.lang = JUDGE_DEFAULT_LANGUAGE
-        self.script = build_judge_script(
-            self.lang,
-            item=self.config.item,
-            store_name=self.config.store_name,
-            hold_hours=self.config.hold_hours,
-        )
-        self.stage = JudgeStage.LANGUAGE_MENU if self.authorized else JudgeStage.BLOCKED
-        self.hold_detector = HoldDetector()
-        self.etiquette: EtiquetteGate | None = None
-        self.transcript: list[TranscriptTurn] = []
-        self._non_answer_count = 0
-        self._item_turn: TranscriptTurn | None = None
-        self._hold_turn: TranscriptTurn | None = None
-        self._item_extraction: ExtractionOutput | None = None
-        self.hold_allowed: bool = False
-        self.call_result: CallResult | None = None
-        self.hangup_decision: HangupDecision | None = None
-        self.language_choice: LanguageChoice | None = None
-
-    def remaining_seconds(self, *, now: float | None = None) -> float:
-        moment = self._clock() if now is None else float(now)
-        return max(0.0, self.deadline_sec - moment)
-
-    def is_expired(self, *, now: float | None = None) -> bool:
-        return self.remaining_seconds(now=now) <= 0.0
-
-    def start(self) -> JudgePrompt:
-        if not self.authorized:
-            self.stage = JudgeStage.BLOCKED
-            return JudgePrompt(
-                kind="blocked",
-                text=self.script.blocked,
-                lang=self.lang,
-                stage=self.stage,
-            )
-        self.stage = JudgeStage.LANGUAGE_MENU
-        return JudgePrompt(
-            kind="language_menu",
-            text=self.script.language_menu,
-            lang=self.lang,
-            stage=self.stage,
-        )
-
-    def choose_language(self, digit: str | None) -> JudgePrompt:
-        if not self.authorized:
-            raise RuntimeError("Cannot choose a language on a blocked judge-line call.")
-        if self.stage != JudgeStage.LANGUAGE_MENU:
-            raise RuntimeError(f"Cannot choose language from stage '{self.stage.value}'.")
-        choice = self.language_menu.resolve(digit)
-        self.language_choice = choice
-        self.lang = choice.lang
-        self.script = build_judge_script(
-            self.lang,
-            item=self.config.item,
-            store_name=self.config.store_name,
-            hold_hours=self.config.hold_hours,
-        )
-        self.etiquette = EtiquetteGate(lang=self.lang)
-        self.stage = JudgeStage.AWAIT_ITEM_ANSWER
-        return JudgePrompt(
-            kind="ask_item",
-            text=self.script.ask_item,
-            lang=self.lang,
-            stage=self.stage,
-        )
-
-    def _append_callee_turn(self, text: str, timestamp_ms: int) -> TranscriptTurn:
-        turn = TranscriptTurn(
-            speaker="callee",
-            text=text.strip(),
-            lang=self.lang,
-            timestamp_ms=timestamp_ms,
-        )
-        self.transcript.append(turn)
-        return turn
-
-    def _summary_prompt(self) -> JudgePrompt:
-        extraction = self._item_extraction or extract_evidence([], caller_lang=self.lang)
-        self.call_result = self._build_call_result(extraction)
-        if extraction.status == InquiryStatus.CONFIRMED:
-            text = (
-                self.script.summary_confirmed
-                if self.hold_allowed
-                else self.script.summary_confirmed_no_hold
-            )
-        elif extraction.status == InquiryStatus.DENIED:
-            text = self.script.summary_denied
-        else:
-            text = self.script.summary_uncertain
-        self.stage = JudgeStage.AWAIT_SUMMARY_PLAYBACK
-        return JudgePrompt(kind="summary", text=text, lang=self.lang, stage=self.stage)
-
-    def _parse_timestamp(self, value: Any) -> int:
-        if isinstance(value, bool) or value is None:
-            return 0
-        try:
-            numeric = float(value)
-        except (TypeError, ValueError):
-            return 0
-        if numeric < 0:
-            return 0
-        return int(numeric)
-
-    def handle_callee_text(
-        self,
-        text: str,
-        *,
-        is_music: bool = False,
-        timestamp_ms: Any = 0,
-    ) -> JudgeFlowUpdate:
-        ts_ms = self._parse_timestamp(timestamp_ms)
-        hold_tx = self.hold_detector.observe(text, is_music=is_music, timestamp_ms=ts_ms)
-        if self.stage in (JudgeStage.ENDED, JudgeStage.BLOCKED, JudgeStage.LANGUAGE_MENU):
-            return JudgeFlowUpdate(
-                stage=self.stage,
-                suppress_speech=hold_tx.suppress_speech,
-                hold_transition=hold_tx,
-            )
-        if hold_tx.suppress_speech:
-            return JudgeFlowUpdate(
-                stage=self.stage,
-                suppress_speech=True,
-                hold_transition=hold_tx,
-            )
-        if hold_tx.resumed_now:
-            if self.stage == JudgeStage.AWAIT_ITEM_ANSWER:
-                prompt = JudgePrompt(
-                    kind="ask_item",
-                    text=self.script.ask_item,
-                    lang=self.lang,
-                    stage=self.stage,
-                )
-                return JudgeFlowUpdate(
-                    stage=self.stage,
-                    prompt=prompt,
-                    resumed=True,
-                    hold_transition=hold_tx,
-                )
-            if self.stage == JudgeStage.AWAIT_HOLD_ANSWER:
-                prompt = JudgePrompt(
-                    kind="ask_hold",
-                    text=self.script.ask_hold,
-                    lang=self.lang,
-                    stage=self.stage,
-                )
-                return JudgeFlowUpdate(
-                    stage=self.stage,
-                    prompt=prompt,
-                    resumed=True,
-                    hold_transition=hold_tx,
-                )
-            return JudgeFlowUpdate(stage=self.stage, resumed=True, hold_transition=hold_tx)
-
-        clean = (text or "").strip()
-        if not clean:
-            return JudgeFlowUpdate(stage=self.stage, hold_transition=hold_tx)
-
-        if self.stage == JudgeStage.AWAIT_ITEM_ANSWER:
-            turn = self._append_callee_turn(clean, ts_ms)
-            if _looks_like_greeting(clean):
-                self._non_answer_count += 1
-                if self._non_answer_count == 1:
-                    return JudgeFlowUpdate(
-                        stage=self.stage,
-                        waiting=True,
-                        hold_transition=hold_tx,
-                    )
-                self._item_extraction = extract_evidence([], caller_lang=self.lang)
-                prompt = self._summary_prompt()
-                return JudgeFlowUpdate(
-                    stage=self.stage,
-                    prompt=prompt,
-                    hold_transition=hold_tx,
-                    call_result=self.call_result,
-                )
-            self._item_turn = turn
-            self._item_extraction = extract_evidence([turn], caller_lang=self.lang)
-            if self._item_extraction.status == InquiryStatus.CONFIRMED:
-                self.stage = JudgeStage.AWAIT_HOLD_ANSWER
-                prompt = JudgePrompt(
-                    kind="ask_hold",
-                    text=self.script.ask_hold,
-                    lang=self.lang,
-                    stage=self.stage,
-                )
-                return JudgeFlowUpdate(
-                    stage=self.stage,
-                    prompt=prompt,
-                    hold_transition=hold_tx,
-                )
-            prompt = self._summary_prompt()
-            return JudgeFlowUpdate(
-                stage=self.stage,
-                prompt=prompt,
-                hold_transition=hold_tx,
-                call_result=self.call_result,
-            )
-
-        if self.stage == JudgeStage.AWAIT_HOLD_ANSWER:
-            turn = self._append_callee_turn(clean, ts_ms)
-            self._hold_turn = turn
-            self.hold_allowed = _hold_allowed(clean)
-            prompt = self._summary_prompt()
-            return JudgeFlowUpdate(
-                stage=self.stage,
-                prompt=prompt,
-                hold_transition=hold_tx,
-                call_result=self.call_result,
-            )
-
-        return JudgeFlowUpdate(stage=self.stage, hold_transition=hold_tx)
-
-    def on_summary_playback_completed(self) -> JudgePrompt:
-        if self.stage != JudgeStage.AWAIT_SUMMARY_PLAYBACK:
-            raise RuntimeError(f"Cannot finish summary from stage '{self.stage.value}'.")
-        self.stage = JudgeStage.AWAIT_FAREWELL_PLAYBACK
-        return JudgePrompt(
-            kind="farewell",
-            text=self.script.farewell,
-            lang=self.lang,
-            stage=self.stage,
-        )
-
-    def on_farewell_playback_completed(self, *, now: float | None = None) -> HangupDecision:
-        if self.stage != JudgeStage.AWAIT_FAREWELL_PLAYBACK:
-            raise RuntimeError(f"Cannot finish farewell from stage '{self.stage.value}'.")
-        gate = self.etiquette or EtiquetteGate(lang=self.lang)
-        gate.record_agent_turn(self.script.farewell, playback_completed=True)
-        decision = gate.can_end_call()
-        self.etiquette = gate
-        self.hangup_decision = decision
-        self.stage = JudgeStage.ENDED
-        if self.call_result is not None:
-            self.call_result = self._finalize_call_result(self.call_result, decision, now=now)
-        return decision
-
-    def on_blocked_playback_completed(self) -> HangupDecision:
-        if self.stage != JudgeStage.BLOCKED:
-            raise RuntimeError(f"Cannot finish blocked prompt from stage '{self.stage.value}'.")
-        gate = EtiquetteGate(lang=JUDGE_DEFAULT_LANGUAGE)
-        gate.record_agent_turn(self.script.blocked, playback_completed=True)
-        decision = gate.can_end_call()
-        self.hangup_decision = decision
-        self.stage = JudgeStage.ENDED
-        return decision
-
-    def _build_call_result(self, extraction: ExtractionOutput) -> CallResult:
-        dry_run = not self.config.live_mode
-        receipt = render_sms_receipt(
-            target_name=self.config.store_name,
-            target_number=self.config.judge_number or self.caller_number or "unknown",
-            item=self.config.item,
-            status=extraction.status,
-            confidence=extraction.confidence,
-            evidence_quote=extraction.evidence_quote,
-            etiquette_verified=False,
-            ivr_path=[],
-            dry_run=dry_run,
-        )
-        return CallResult(
-            call_id=self.caller_number or "judge-line",
-            target_name=self.config.store_name,
-            target_number=self.config.judge_number or self.caller_number or "unknown",
-            lang=self.lang,
-            item=self.config.item,
-            persona="personal",
-            dry_run=dry_run,
-            status=extraction.status,
-            confidence=extraction.confidence,
-            evidence_quote=extraction.evidence_quote,
-            translated_quote=extraction.translated_quote,
-            follow_up_needed=extraction.follow_up_needed,
-            ivr_path=[],
-            etiquette_verified=False,
-            etiquette_state=EtiquetteState.IDLE,
-            hold_events=list(self.hold_detector.events),
-            whisper_queue=[],
-            sip_status=200,
-            sip_diagnostic=None,
-            sms_receipt=receipt,
-            transcript=list(self.transcript),
-            duration_sec=max(0.0, self._clock() - self.started_at),
-            max_duration_sec=self.config.max_call_seconds,
-        )
-
-    def _finalize_call_result(
-        self,
-        result: CallResult,
-        decision: HangupDecision,
-        *,
-        now: float | None = None,
-    ) -> CallResult:
-        moment = self._clock() if now is None else float(now)
-        verified = decision.allowed and decision.state == EtiquetteState.READY_TO_HANGUP
-        receipt = render_sms_receipt(
-            target_name=result.target_name,
-            target_number=result.target_number,
-            item=result.item,
-            status=result.status,
-            confidence=result.confidence,
-            evidence_quote=result.evidence_quote,
-            etiquette_verified=verified,
-            ivr_path=result.ivr_path,
-            sip_diagnostic=result.sip_diagnostic,
-            dry_run=result.dry_run,
-        )
-        return result.model_copy(
-            update={
-                "etiquette_verified": verified,
-                "etiquette_state": decision.state,
-                "hold_events": list(self.hold_detector.events),
-                "transcript": list(self.transcript),
-                "duration_sec": max(0.0, moment - self.started_at),
-                "sms_receipt": receipt,
-            }
-        )
 
 
 class LoopbackStage(str, Enum):
@@ -1168,7 +745,12 @@ _PICKUP_RE = re.compile(
 
 
 class LoopbackInquiryFlow:
-    """Outbound inquiry agent flow over a real PSTN call into the mock store IVR."""
+    """Outbound inquiry agent flow over a call into the mock store IVR.
+
+    IVR navigation, hold suppression and etiquette stay deterministic; the stock
+    decision comes from the realtime model's `record_stock_answer` tool call and
+    is validated by the same thin check as the judge line.
+    """
 
     def __init__(
         self,
@@ -1195,10 +777,11 @@ class LoopbackInquiryFlow:
         self.etiquette = EtiquetteGate(lang=self.lang)
         self.transcript: list[TranscriptTurn] = []
         self.stage = LoopbackStage.IVR_NAVIGATION
-        self._non_answer_count = 0
         self._answer_turn: TranscriptTurn | None = None
         self._extraction: ExtractionOutput | None = None
         self.hold_allowed = False
+        self.hold_unknown = False
+        self._gate_outcome: Any = None
         self.call_result: CallResult | None = None
         self.hangup_decision: HangupDecision | None = None
         self.ivr_digits: list[str] = []
@@ -1213,11 +796,13 @@ class LoopbackInquiryFlow:
         return LoopbackUpdate(stage=self.stage)
 
     def _ask_inquiry_prompt(self) -> JudgePrompt:
+        store = normalize_tts_text(self.config.store_name)
+        item = normalize_tts_text(self.config.item)
         return JudgePrompt(
             kind="ask_item",
             text=(
-                f"Hello, this is an AI assistant calling {self.config.store_name}. "
-                f"Do you have {self.config.item} in stock, and can you hold one for "
+                f"Hello, this is an AI assistant calling {store}. "
+                f"Do you have {item} in stock, and can you hold one for "
                 f"{self._hold_label()}?"
             ),
             lang=self.lang,
@@ -1238,12 +823,46 @@ class LoopbackInquiryFlow:
         self.transcript.append(turn)
         return turn
 
+    def apply_stock_answer(
+        self,
+        *,
+        stock: Any = None,
+        hold: Any = None,
+        evidence_quote: Any = "",
+        reason: Any = "",
+    ) -> Any:
+        """Validate a realtime `record_stock_answer` call on this flow's transcript."""
+        from voice_inquiry_mcp.judge_realtime import evaluate_stock_answer
+
+        outcome = evaluate_stock_answer(
+            self.transcript,
+            stock=stock,
+            hold=hold,
+            evidence_quote=evidence_quote,
+            reason=reason,
+            config=self.config,
+            caller_lang=self.lang,
+            allow_hold_question=False,
+        )
+        self._gate_outcome = outcome
+        self._extraction = extraction_from_gate_outcome(
+            outcome, self.transcript, caller_lang=self.lang
+        )
+        self.hold_allowed = bool(
+            outcome.final_status == InquiryStatus.CONFIRMED and outcome.hold is True
+        )
+        self.hold_unknown = bool(
+            outcome.final_status == InquiryStatus.CONFIRMED and outcome.hold is None
+        )
+        return outcome
+
     def observe_callee_text(
         self,
         text: str,
         *,
         is_music: bool = False,
         timestamp_ms: Any = 0,
+        tool_result: dict[str, Any] | None = None,
     ) -> LoopbackUpdate:
         ts_ms = self._parse_timestamp(timestamp_ms)
         hold_tx = self.hold_detector.observe(text, is_music=is_music, timestamp_ms=ts_ms)
@@ -1325,25 +944,32 @@ class LoopbackInquiryFlow:
             if not clean:
                 return LoopbackUpdate(stage=self.stage, hold_transition=hold_tx)
             turn = self._append_callee_turn(clean, ts_ms)
-            if _looks_like_greeting(clean):
-                self._non_answer_count += 1
-                if self._non_answer_count == 1:
-                    return LoopbackUpdate(stage=self.stage, waiting=True, hold_transition=hold_tx)
-                self._extraction = extract_evidence([], caller_lang=self.lang)
-                return self._to_summary(hold_tx)
             self._answer_turn = turn
-            self._extraction = extract_evidence([turn], caller_lang=self.lang)
-            self.hold_allowed = _hold_allowed(clean, strict=True)
+            args = tool_result or {}
+            self.apply_stock_answer(
+                stock=args.get("stock"),
+                hold=args.get("hold"),
+                evidence_quote=args.get("evidence_quote", ""),
+                reason=args.get("reason", ""),
+            )
             return self._to_summary(hold_tx)
 
         return LoopbackUpdate(stage=self.stage, hold_transition=hold_tx)
 
     def _to_summary(self, hold_tx: HoldTransition) -> LoopbackUpdate:
-        extraction = self._extraction or extract_evidence([], caller_lang=self.lang)
+        extraction = self._extraction or ExtractionOutput(
+            status=InquiryStatus.UNCERTAIN,
+            confidence=0.0,
+            evidence_quote=None,
+            translated_quote=None,
+            follow_up_needed=True,
+        )
         self.call_result = self._build_call_result(extraction)
         if extraction.status == InquiryStatus.CONFIRMED:
             if self.hold_allowed:
                 text = self.script.summary_confirmed
+            elif self.hold_unknown:
+                text = self.script.summary_confirmed_hold_unknown
             else:
                 text = self.script.summary_confirmed_no_hold
         elif extraction.status == InquiryStatus.DENIED:

@@ -10,7 +10,7 @@ Korean and Japanese. MIT license.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/assets/architecture-dark.png">
-  <img alt="An MCP client calls voice-inquiry-mcp. Six gates run in order: PreDialGuard, IvrNavigator, HoldDetector, WhisperManager, EtiquetteGate and Extractor. Transports: LiveKit Cloud rooms (verified), Twilio Elastic SIP (coming) and an offline sandbox." src="site/assets/architecture-light.png">
+  <img alt="An MCP client calls voice-inquiry-mcp. The realtime model handles the conversation with record_stock_answer; tested checks include PreDialGuard, IvrNavigator, HoldDetector and WhisperManager. Transports: LiveKit Cloud rooms (verified), Twilio Elastic SIP (inbound judge line live; outbound US calls blocked by Twilio 32203) and an offline sandbox." src="site/assets/architecture-light.png">
 </picture>
 
 ## Quick start, no keys needed
@@ -28,11 +28,17 @@ Open `http://127.0.0.1:8765` and run a sandbox call. Nothing dials out.
 ## For judges
 
 Twilio Voice AI Hackathon, Track 1. Dial `<JUDGE_TEST_NUMBER>` (listed in the
-Devpost submission) and play the store clerk. The AI plays the customer and
-reads its result back in one sentence. Guide:
-[Test it in 60 seconds](https://chris-chai-minjae.github.io/voice-inquiry-mcp/judge-guide.html)
-([one-page PDF](submission/judge-guide.pdf)). The judge line and the
-phone-network (PSTN) path are coming. Project page:
+Devpost submission) and play the store clerk. The line opens in English and
+follows the clerk's language; there is no key menu. The AI plays the customer and
+reads its result back in one sentence. Inbound calls over the phone network
+work: on 2026-12-22 two inbound calls reached the judge line, in both the clerk
+side was spoken by another AI assistant, the first (14:57 KST) was wrongly
+turned into uncertain by the old quote check (now fixed), and the second
+(20:36 KST, version `8ZZTrCHXMuz4`) ended correctly with stock confirmed, hold
+agreed, the result spoken and the agent ending the call. Outbound calls through
+Twilio to US numbers are still blocked by the account (Twilio error 32203).
+Guide: [Test it in 60 seconds](https://chris-chai-minjae.github.io/voice-inquiry-mcp/judge-guide.html)
+([one-page PDF](submission/judge-guide.pdf)). Project page:
 [chris-chai-minjae.github.io/voice-inquiry-mcp](https://chris-chai-minjae.github.io/voice-inquiry-mcp/).
 
 ## Architecture
@@ -44,8 +50,8 @@ flowchart TD
     Guard --> IVR["IvrNavigator (auto / guided / preset)"]
     IVR --> Hold["HoldDetector (Hold Music & Auto-Resume)"]
     Hold --> Whisper["WhisperManager (Private Operator Injection)"]
-    Whisper --> Gate["EtiquetteGate (3-State Farewell Lock)"]
-    Gate --> Extractor["Evidence Extractor + SMS Proof Receipt"]
+    Whisper --> Judge["Realtime model (own voice, record_stock_answer)"]
+    Judge --> Receipt["Thin checks + SMS Proof Receipt"]
     Server --> Fallback["check_inventory_fallback (Multi-Store Race)"]
     Server -. optional .-> Twilio["Twilio Elastic SIP + LiveKit Adapter"]
     Server -. offline demo .-> Sandbox["Sandbox Mock Store IVR Simulator"]
@@ -147,9 +153,9 @@ RFC 4733 DTMF digits, and open the **Web / JSON Proof Receipt** link.
 | Dry-run default | `dry_run=True` by default; real PSTN calls require `allowlist` |
 | Hard duration & rate cap | `max_duration_sec=180`, `max_calls_per_hour=10`, no auto-redial |
 | SIP diagnostics | `SIP 480` on `0120` from US origination yields actionable fallback hint |
-| 3-state `EtiquetteGate` | Blocks `end_call`/SIP `BYE` until `last_agent_turn` farewell completes playback (+ `1.0s` wait); `remote_hangup=True` bypasses gracefully |
+| Outbound realtime hangup | The live outbound realtime session says the closing summary and goodbye, calls `finish_call` (refused until `summary_spoken` unless near the cap), and deletes the room in its cleanup path (`_delete_room`). |
 | Language packs | Verified: `en-US`, `ko-KR`, `ja-JP`; others fall back to `default` (`experimental`) |
-| Anti-hallucination extractor | Ambiguous replies resolve to `uncertain` (never `confirmed`) |
+| Stock answer check | Realtime model records one `record_stock_answer` tool call with the clerk's words as evidence; code checks the tool schema and that a clerk turn was recorded, and logs whether the quote matches a clerk turn as `evidence_match`. Missing tool calls, invalid arguments, calls before the clerk spoke, errors, timeouts and stale transcripts resolve to `uncertain` |
 
 ## Twilio Elastic SIP + LiveKit Integration
 
@@ -174,8 +180,8 @@ PYTHONPATH=src python3 -c 'import json; from voice_inquiry_mcp.adapters.livekit_
 ## Rebuild the Demo Video
 
 The hackathon video is rebuilt from the recorded demo inputs, which stay outside
-the repository in `~/Movies/voice-inquiry-demo/` (the 3 LiveKit Cloud WAV files
-and `livekit_call_log.json`; large media is never committed).
+the repository in a local folder (the 3 LiveKit Cloud WAV files and
+`livekit_call_log.json`; large media is never committed).
 
 ```bash
 python3 scripts/build_demo_video.py
